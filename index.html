@@ -18,7 +18,7 @@
 </head>
 <body>
 <div id="info">
-  <b>Ant Hill · version 13</b> · Press Enter VR. Push off floors and walls with your hands.<br>
+  <b>Ant Hill · version 14</b> · Press Enter VR. Push off floors and walls with your hands.<br>
   Trigger and grip: close hand · A or X: flashlight · Y or ☰: menu · Right stick: turn · Hold B: unstuck (lobby only)<br>
   <span id="net">Connecting…</span>
 </div>
@@ -831,167 +831,266 @@ const myTorch = makeTorch(true);
 const spareTorches = [0, 1, 2].map(() => makeTorch(false));  // fixed number keeps the frame rate steady
 
 // ---------- the infected ant ----------
-function makeMonster(basic) {
-  const M = basic ? THREE.MeshBasicMaterial : THREE.MeshLambertMaterial;
-  const hide = new M({ color: basic ? 0x2a1c14 : 0x33241a });
-  const rot = new M({ color: basic ? 0x120c08 : 0x1a120c });
-  const fungus = new M({ color: 0xb9a878 });
-  const cap = new M({ color: 0x9a4a2c });
-  const eyes = new THREE.MeshBasicMaterial({ color: 0xe9ffd8, fog: false });
-  const g = new THREE.Group(), head = new THREE.Group(), legs = [];
-  const blob = (p, s, mat = hide, parent = g) => mesh(ball, mat, p, s, parent);
+const hideTex = gravel('#9c5b52', 1);
+function makeMonster() {
+  const M = THREE.MeshLambertMaterial;
+  const hide = new M({ map: hideTex, emissive: 0x160605 });
+  const dark = new M({ color: 0x0a0605 });
   const gum = new M({ color: 0x4a0808 }), tooth = new M({ color: 0xded6b8 });
+  const stalk = new M({ color: 0xe8801c, emissive: 0x3a1a00 }), tip = new M({ color: 0xffb347, emissive: 0x552800 });
+  const web = new M({ color: 0xd8cfae });
+  const glow = new THREE.MeshBasicMaterial({ color: 0xe9ffd8, fog: false });
+  const g = new THREE.Group(), trunk = new THREE.Group(), head = new THREE.Group();
+  g.add(trunk);
+  const blob = (p, sc, mat = hide, parent = trunk) => mesh(ball, mat, p, sc, parent);
+  // a tapered limb segment from a to b, w0 thick at a and w1 thick at b
+  const seg = (parent, a, b, w0, w1, mat = hide) => {
+    const d = b.clone().sub(a);
+    const m = mesh(new THREE.CylinderGeometry(w1, w0, d.length(), 10), mat, a.clone().add(b).multiplyScalar(0.5), null, parent);
+    m.quaternion.setFromUnitVectors(UP, d.normalize());
+    return m;
+  };
+  // cordyceps: thin bent orange stalks with swollen club tips
+  const cordyceps = (parent, base, height) => {
+    const mid = base.clone().add(V(rand(-0.07, 0.07), height * 0.55, rand(-0.07, 0.07)));
+    const end = mid.clone().add(V(rand(-0.12, 0.12), height * 0.45, rand(-0.12, 0.12)));
+    seg(parent, base, mid, 0.02, 0.014, stalk);
+    seg(parent, mid, end, 0.014, 0.012, stalk);
+    const club = blob(end, V(0.028, 0.075, 0.028), tip, parent);
+    club.quaternion.setFromUnitVectors(UP, end.clone().sub(mid).normalize());
+    blob(base, V(0.05, 0.025, 0.05), web, parent);
+  };
+
+  // head: long face, hollow eye sockets, two straight antennae
+  head.position.set(0, 1.3, -0.65); trunk.add(head);
+  blob(V(0, 0.02, 0), V(0.27, 0.27, 0.24), hide, head);
+  seg(head, V(0, 0.03, -0.1), V(0, -0.27, -0.22), 0.18, 0.06);
+  seg(head, V(0, 0.16, -0.22), V(0, -0.22, -0.27), 0.022, 0.012);
+  for (const s of [-1, 1]) {
+    blob(V(s * 0.13, 0.04, -0.19), V(0.09, 0.075, 0.06), dark, head);
+    blob(V(s * 0.12, 0.035, -0.245), V(0.017, 0.017, 0.012), glow, head);
+    seg(head, V(s * 0.09, 0.2, -0.14), V(s * 0.38, 0.55, -0.22), 0.022, 0.005);
+  }
+  blob(V(0, -0.2, -0.17), V(0.13, 0.06, 0.1), gum, head);
   const fang = (parent, x, y, z, down) => {
-    const f = mesh(CONE, tooth, V(x, y, z), V(0.022, 0.085, 0.022), parent);
+    const f = mesh(CONE, tooth, V(x, y, z), V(0.02, 0.08, 0.02), parent);
     if (down) f.rotation.x = Math.PI;
   };
-  head.position.set(0, 1.35, -0.65); g.add(head);
-  blob(V(0, 0, 0), V(0.34, 0.27, 0.32), hide, head);
-  blob(V(-0.17, 0.07, -0.25), V(0.09, 0.11, 0.07), eyes, head);   // mismatched eyes
-  blob(V(0.15, 0.02, -0.27), V(0.055, 0.06, 0.05), eyes, head);
-  blob(V(0, -0.15, -0.2), V(0.17, 0.07, 0.13), gum, head);                       // inside of the mouth
-  for (let i = -2; i <= 2; i++) fang(head, i * 0.055, -0.19, -0.31 + Math.abs(i) * 0.02, true);
-  const lower = new THREE.Group(); lower.position.set(0, -0.19, -0.14); head.add(lower);
-  blob(V(0, -0.03, -0.09), V(0.17, 0.045, 0.14), rot, lower);
-  for (let i = -2; i <= 2; i++) fang(lower, i * 0.055, 0.025, -0.18 + Math.abs(i) * 0.02, false);
-  const pincers = [-1, 1].map(s => {
-    const jaw = new THREE.Group(); jaw.position.set(s * 0.18, -0.15, -0.22); head.add(jaw);
-    limb(jaw, rot, V(), V(s * 0.09, -0.07, -0.21), 0.045);
-    limb(jaw, rot, V(s * 0.09, -0.07, -0.21), V(-s * 0.13, -0.09, -0.32), 0.03);
+  for (let i = -2; i <= 2; i++) fang(head, i * 0.045, -0.23, -0.27 + Math.abs(i) * 0.02, true);
+  const lower = new THREE.Group(); lower.position.set(0, -0.25, -0.1); head.add(lower);
+  blob(V(0, -0.02, -0.07), V(0.12, 0.04, 0.11), hide, lower);
+  for (let i = -2; i <= 2; i++) fang(lower, i * 0.045, 0.025, -0.15 + Math.abs(i) * 0.015, false);
+  const pincers = [-1, 1].map(s => {                    // long hanging mandibles
+    const jaw = new THREE.Group(); jaw.position.set(s * 0.19, -0.14, -0.16); head.add(jaw);
+    seg(jaw, V(), V(s * 0.17, -0.27, -0.07), 0.055, 0.045);
+    seg(jaw, V(s * 0.17, -0.27, -0.07), V(s * 0.19, -0.62, -0.11), 0.048, 0.004);
     return { jaw, s };
   });
-  for (const s of [-1, 1]) {
-    limb(head, rot, V(s * 0.1, 0.22, -0.15), V(s * 0.45, 0.55, -0.3), 0.022);
-    limb(head, rot, V(s * 0.45, 0.55, -0.3), V(s * (0.4 + 0.25 * (s > 0)), 0.35, -0.65), 0.017);
-  }
-  blob(V(0, 1.15, -0.1), V(0.28, 0.3, 0.45));
-  blob(V(0.05, 1.05, 0.38), V(0.1, 0.1, 0.18), rot);
-  blob(V(0.1, 1.15, 0.85), V(0.48, 0.42, 0.62));
-  const shroom = (parent, x, y, z, h) => {
-    const top = V(x + rand(-0.12, 0.12), y + h, z + rand(-0.12, 0.12));
-    limb(parent, fungus, V(x, y, z), top, 0.022);
-    mesh(capGeo, cap, top, V(h * 0.4, h * 0.3, h * 0.4), parent);
-  };
-  for (let i = 0; i < 4; i++) shroom(head, rand(-0.22, 0.22), 0.18, rand(-0.1, 0.2), rand(0.15, 0.4));
-  for (let i = 0; i < 9; i++) shroom(g, rand(-0.25, 0.45), 1.4, rand(-0.3, 1.2), rand(0.15, 0.45));
-  for (let i = 0; i < 14; i++) {                                  // tendrils and pale patches
-    const p = V(rand(-0.4, 0.45), rand(0.9, 1.4), rand(-0.4, 1.2));
-    limb(g, fungus, p, p.clone().add(V(rand(-0.3, 0.3), -rand(0.2, 0.55), rand(-0.2, 0.2))), 0.008);
-    blob(p, V(0.06, 0.05, 0.06), fungus);
-  }
-  for (const s of [-1, 1]) [-0.35, 0.05, 0.4].forEach((z, i) => {
-    const leg = new THREE.Group(); leg.position.set(s * 0.18, 1.05, z); g.add(leg);
-    const knee = V(s * rand(0.4, 0.6), rand(0.2, 0.55), (i - 1) * 0.25);
-    limb(leg, rot, V(), knee, 0.05);
-    limb(leg, rot, knee, V(s * 0.75, -1.05, (i - 1) * 0.6), 0.032);
-    shroom(leg, knee.x, knee.y, knee.z, 0.14);
-    legs.push(leg);
+
+  // small body behind the head
+  blob(V(0, 1.27, -0.25), V(0.2, 0.19, 0.38));
+  blob(V(0, 1.22, 0.15), V(0.09, 0.09, 0.15));
+  blob(V(0, 1.28, 0.55), V(0.27, 0.25, 0.42));
+
+  // six long legs with high knees and clawed feet
+  const legs = [];
+  for (const s of [-1, 1]) [-0.35, -0.15, 0.05].forEach((z, i) => {
+    const hip = new THREE.Group(); hip.position.set(s * 0.13, 1.27, z); trunk.add(hip);
+    const knee = new THREE.Group();
+    knee.position.set(s * (i === 1 ? 0.66 : 0.58), i === 1 ? 0.8 : 0.7, (i - 1) * 0.42);
+    hip.add(knee);
+    seg(hip, V(), knee.position.clone(), 0.062, 0.05);
+    blob(knee.position, V(0.062, 0.062, 0.062), hide, hip);
+    const foot = V(s * 0.3, -(1.27 + knee.position.y) + 0.07, (i - 1) * 0.4);
+    seg(knee, V(), foot, 0.052, 0.034);
+    for (const [out, ahead] of [[0.2, -0.12], [0.16, 0.06], [0.04, -0.22], [-0.07, -0.14]])
+      seg(knee, foot, foot.clone().add(V(s * out * 0.8, -0.065, ahead)), 0.027, 0.002);
+    cordyceps(hip, knee.position.clone(), rand(0.15, 0.3));
+    legs.push({ hip, knee, s, phase: (i + (s > 0 ? 1 : 0)) % 2 * Math.PI });
   });
+
+  for (let i = 0; i < 7; i++) cordyceps(head, V(rand(-0.17, 0.17), rand(0.18, 0.25), rand(-0.05, 0.12)), rand(0.2, 0.5));
+  for (let i = 0; i < 12; i++) cordyceps(trunk, V(rand(-0.18, 0.18), 1.45, rand(-0.4, 0.8)), rand(0.2, 0.55));
+  for (let i = 0; i < 12; i++) {                        // pale fungal threads
+    const p = V(rand(-0.22, 0.22), rand(1.05, 1.3), rand(-0.4, 0.8));
+    seg(trunk, p, p.clone().add(V(rand(-0.2, 0.2), -rand(0.2, 0.5), rand(-0.15, 0.15))), 0.008, 0.002, web);
+  }
   scene.add(g);
-  return { g, head, legs, lower, pincers };
+  return { g, trunk, head, legs, lower, pincers, stride: 0 };
 }
 function openMouth(m, open) {                    // 0 shut, 1 wide
   m.lower.rotation.x = -open * 0.95;
-  m.pincers.forEach(({ jaw, s }) => jaw.rotation.y = -s * open * 0.85);
+  m.pincers.forEach(({ jaw, s }) => jaw.rotation.z = s * open * 0.75);
 }
-function animateMonster(m, time, speed) {
-  m.legs.forEach((leg, i) => {
-    leg.rotation.x = Math.sin(time * speed + i * 2.1) * 0.28;
-    leg.rotation.z = Math.max(0, Math.sin(time * speed * 0.7 + i)) * 0.12;
+// walking: three legs step while the other three stay planted
+function animateMonster(m, time, dt, speed) {
+  const walking = Math.min(1, speed / 0.8);
+  m.stride += dt * speed * 4.5;
+  m.legs.forEach(({ hip, knee, s, phase }) => {
+    const a = m.stride + phase;
+    const lift = Math.max(0, Math.cos(a)) * walking;
+    hip.rotation.y = s * Math.sin(a) * 0.22 * walking;
+    hip.rotation.z = s * lift * 0.16;
+    knee.rotation.z = -s * lift * 0.1;
   });
+  m.trunk.position.y = Math.abs(Math.sin(m.stride)) * 0.05 * walking + Math.sin(time * 2) * 0.01;
   const spasm = Math.sin(time * 1.7) * Math.sin(time * 3.1) > 0.55 ? 0.3 : 0;
-  m.head.rotation.set(Math.sin(time * 41) * spasm, Math.sin(time * 33) * spasm, Math.sin(time * 2) * 0.15 + spasm * 0.5);
+  m.head.rotation.set(Math.sin(time * 41) * spasm, Math.sin(time * 33) * spasm, Math.sin(time * 2) * 0.12 + spasm * 0.5);
 }
-const beast = makeMonster(false);
+const beast = makeMonster();
 
 // ---------- jumpscare ----------
 const scareScene = new THREE.Scene();
-const scare = makeMonster(true);
+scareScene.add(new THREE.HemisphereLight(0xffd0c0, 0x200000, 1.8));
+const scareSun = new THREE.DirectionalLight(0xffffff, 1.2); scareSun.position.set(1, 2, 1); scareScene.add(scareSun);
+const scare = makeMonster();
 scareScene.add(scare.g);
-const SCARE = 2.2, BITE_AT = 0.85;
-let scareTime = 0, bitten = false;
+const scareFloor = mesh(new THREE.CircleGeometry(5, 40), lambert(0xffffff, gravel('#4a3120', 8)), V(), null, scareScene);
+scareFloor.rotation.x = -Math.PI / 2;
+
+const SCARE = 4.2, THROW_AT = 1.5, HIT_AT = 1.95, BITE_AT = 3.0;
+let scareTime = 0, impactDone = false, bitten = false;
+const scareFrom = V(), scareDir = V();
 const bloodMat = new THREE.MeshBasicMaterial({ color: 0x9a0000, fog: false });
-const drops = Array.from({ length: 70 }, () => {
-  const m = mesh(ball, bloodMat, V(), V(0.01, 0.01, 0.01), scareScene);
-  m.visible = false;
+const goreMat = new THREE.MeshBasicMaterial({ color: 0x4d0000, fog: false });
+const drops = Array.from({ length: 220 }, (_, i) => {
+  const m = mesh(ball, i % 7 ? bloodMat : goreMat, V(), V(0.01, 0.01, 0.01), scareScene);
   return { m, v: V() };
 });
 const splatTex = canvasTex(256, 256, g => {
   g.fillStyle = '#8c0000';
   const dot = (x, y, r) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
-  dot(128, 128, 38);
-  for (let i = 0; i < 90; i++) {
-    const a = rand(0, 7), d = rand(20, 120);
-    dot(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, rand(2, 15) * (1 - d / 160));
+  dot(128, 128, 44);
+  for (let i = 0; i < 140; i++) {
+    const a = rand(0, 7), d = rand(20, 122);
+    dot(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, rand(2, 18) * (1 - d / 165));
   }
 });
 const splatMat = () => new THREE.MeshBasicMaterial({ map: splatTex, transparent: true, depthWrite: false, fog: false });
-// blood on your view after the bite
-const screenBlood = mesh(new THREE.PlaneGeometry(0.9, 0.9), splatMat(), V(), null, scareScene);
-screenBlood.material.depthTest = false; screenBlood.renderOrder = 5; screenBlood.visible = false;
-// stains left on the tunnel floor where someone was caught
-const stains = Array.from({ length: 6 }, () => {
-  const m = mesh(new THREE.PlaneGeometry(1.5, 1.5), splatMat());
-  m.rotation.x = -Math.PI / 2; m.visible = false;
-  return { m, life: 0 };
+const screenBlood = Array.from({ length: 4 }, () => {   // blood on your view
+  const m = mesh(new THREE.PlaneGeometry(0.55, 0.55), splatMat(), V(), null, scareScene);
+  m.material.depthTest = false; m.renderOrder = 5;
+  return m;
 });
-let nextStain = 0;
-function addStain(x, z) {
-  const stain = stains[nextStain++ % stains.length];
-  stain.m.position.set(x, 0.015 + (nextStain % 6) * 0.001, z);
-  stain.m.rotation.z = rand(0, 7);
-  stain.life = 25;
-}
-function updateSplats(dt) {
-  for (const stain of stains) {
-    stain.life -= dt;
-    stain.m.visible = stain.life > 0;
-    stain.m.material.opacity = Math.min(1, stain.life / 5);
+function burst(at, from, to, spread) {
+  for (let i = from; i < to; i++) {
+    const d = drops[i];
+    d.m.position.copy(at).add(V(rand(-0.1, 0.1), rand(-0.1, 0.1), rand(-0.1, 0.1)));
+    d.v.set(rand(-spread, spread), rand(-0.3, spread * 1.4), rand(-spread, spread));
+    d.m.scale.setScalar(rand(0.006, i % 7 ? 0.024 : 0.04));
+    d.m.visible = true;
   }
 }
+function splashView(count) {
+  const f = camera.getWorldDirection(V()), q = camera.getWorldQuaternion(new THREE.Quaternion());
+  for (let i = 0; i < count; i++) {
+    const m = screenBlood[i];
+    const off = V(i ? rand(-0.35, 0.35) : 0, i ? rand(-0.3, 0.3) : 0, 0).applyQuaternion(q);
+    m.position.copy(getHead()).addScaledVector(f, 0.55).add(off);
+    m.lookAt(head);
+    m.rotateZ(rand(0, 7));
+    m.visible = true;
+  }
+}
+const buzz = (power, ms) => hands.forEach(h => h.source?.gamepad?.hapticActuators?.[0]?.pulse(power, ms));
+
+// bodies stay where players were caught, then vanish after 30 seconds
+const CORPSE_TIME = 30;
+const corpses = [];
+function addCorpse(x, z, color, mask) {
+  const ant = makeAnt(color);
+  wear(ant, mask);
+  ant.tag.visible = false;
+  const flat = new THREE.Quaternion();
+  poseAnt(ant, V(), flat, [V(-0.42, -0.18, 0.05), V(0.3, -0.5, -0.08)], [flat, flat]);
+  ant.root.rotation.order = 'YXZ';                     // lying down, facing any direction
+  ant.root.rotation.set(-Math.PI / 2, rand(0, 7), 0);
+  ant.root.position.set(x, 0.17, z);
+  const pool = mesh(new THREE.PlaneGeometry(1.8, 1.8), splatMat(), V(x, 0.015, z));
+  pool.rotation.set(-Math.PI / 2, 0, rand(0, 7));
+  const bits = new THREE.Group(); scene.add(bits);       // splatter around the body
+  for (let i = 0; i < 24; i++) {
+    const a = rand(0, 7), d = rand(0.15, 0.8), r = rand(0.015, 0.05);
+    mesh(ball, i % 4 ? bloodMat : goreMat, V(x + Math.cos(a) * d, 0.02, z + Math.sin(a) * d), V(r, r * 0.3, r), bits);
+  }
+  corpses.push({ ant, pool, bits, life: CORPSE_TIME });
+  if (corpses.length > 8) corpses[0].life = 0;
+}
+function updateCorpses(dt) {
+  for (let i = corpses.length - 1; i >= 0; i--) {
+    const c = corpses[i];
+    c.life -= dt;
+    c.pool.scale.setScalar(Math.min(1, 0.35 + (CORPSE_TIME - c.life) / 5));   // the pool spreads
+    if (c.life > 0) continue;
+    c.ant.root.removeFromParent(); c.pool.removeFromParent(); c.bits.removeFromParent();
+    corpses.splice(i, 1);
+  }
+}
+
 function startScare() {
   if (scareTime > 0) return;
-  scareTime = SCARE; bitten = false;
+  scareTime = SCARE; impactDone = bitten = false;
   drops.forEach(d => d.m.visible = false);
-  screenBlood.visible = false;
+  screenBlood.forEach(m => m.visible = false);
+  scareFrom.copy(getHead());
+  camera.getWorldDirection(scareDir); scareDir.y = 0; scareDir.normalize();
   sound('screech');
+  buzz(0.6, 400);
 }
+// Your view is never spun or moved: the monster and the floor move around you instead.
 function updateScare(dt, time) {
   if (scareTime <= 0) return;
+  const before = SCARE - scareTime;
   scareTime -= dt;
   if (scareTime <= 0) { goHome(); return; }
   const t = SCARE - scareTime;
-  const head = getHead();
-  const fwd = camera.getWorldDirection(V()); fwd.y *= 0.3; fwd.normalize();
-  // rush in, gape, then lunge and snap shut
-  const rush = Math.min(1, t / 0.45);
-  const lunge = Math.min(1, Math.max(0, (t - BITE_AT + 0.12) / 0.12));
-  const dist = 2.1 - 1.3 * rush - 0.28 * lunge;
-  const mouth = t < 0.35 ? 0.2 : t < BITE_AT ? Math.min(1, (t - 0.35) * 4) : 0.05;
-  scare.g.rotation.set(0, Math.atan2(fwd.x, fwd.z), 0);            // face you
-  const headOffset = V(0, 1.22, -0.65).applyQuaternion(scare.g.quaternion);
-  scare.g.position.copy(head).addScaledVector(fwd, dist).sub(headOffset);
-  if (t < BITE_AT) scare.g.position.x += rand(-0.02, 0.02);
-  animateMonster(scare, time * 4, 12);
-  scare.head.rotation.set(0, 0, 0);
-  openMouth(scare, mouth);
-
+  const mix = (a, b, k) => a + (b - a) * Math.min(1, Math.max(0, k));
+  let dist, lift = 0, floorY, mouth, tilt = 0;
+  if (t < THROW_AT) {                       // rush in, grab with the pincers, lift you high
+    dist = mix(2.4, 0.7, t / 0.45);
+    mouth = t < 0.45 ? 1 : mix(1, 0.15, (t - 0.45) / 0.2);
+    floorY = mix(-0.8, -2.6, (t - 0.6) / 0.8);
+    if (before < 0.65 && t >= 0.65) { sound('bite'); buzz(0.8, 250); }
+  } else if (t < HIT_AT) {                  // thrown down
+    const k = (t - THROW_AT) / (HIT_AT - THROW_AT);
+    dist = mix(0.7, 1.8, k); lift = mix(0, 1.1, k); mouth = 1;
+    floorY = mix(-2.6, -0.45, k * k);
+  } else {                                   // it stands over you, then bites
+    const lunge = (t - BITE_AT + 0.15) / 0.15;
+    dist = mix(mix(1.7, 0.85, (t - 2.35) / 0.5), 0.45, lunge);
+    lift = mix(mix(0.9, 0.3, (t - 2.35) / 0.5), 0.05, lunge);
+    mouth = t < BITE_AT ? mix(0.2, 1, (t - 2.5) / 0.35) : 0.05;
+    floorY = -0.45; tilt = -0.5;
+  }
+  if (!impactDone && t >= HIT_AT) {
+    impactDone = true;
+    sound('land', null, 1.5); sound('stomp'); buzz(1, 300);
+    burst(scareFrom.clone().add(V(0, -0.4, 0)), 0, 70, 1.4);
+    splashView(1);
+  }
   if (!bitten && t >= BITE_AT) {
     bitten = true;
-    sound('bite');
-    for (const hand of hands) hand.source?.gamepad?.hapticActuators?.[0]?.pulse(1, 600);
-    for (const d of drops) {
-      d.m.position.copy(head).addScaledVector(fwd, 0.45).add(V(rand(-0.12, 0.12), rand(-0.2, 0), rand(-0.12, 0.12)));
-      d.v.set(rand(-1.3, 1.3), rand(-0.4, 1.8), rand(-1.3, 1.3));
-      d.m.scale.setScalar(rand(0.006, 0.022));
-      d.m.visible = true;
-    }
-    screenBlood.position.copy(head).addScaledVector(camera.getWorldDirection(V()), 0.5);
-    screenBlood.lookAt(head);
-    screenBlood.visible = true;
+    sound('bite'); sound('screech'); buzz(1, 800);
+    burst(scareFrom.clone().addScaledVector(scareDir, 0.4), 70, drops.length, 2.2);
+    splashView(screenBlood.length);
   }
-  if (bitten) for (const d of drops) { d.v.y -= 4 * dt; d.m.position.addScaledVector(d.v, dt); }
-  scareScene.background = new THREE.Color().setRGB(bitten ? 0.16 : Math.sin(time * 45) > 0.4 ? 0.45 : 0, 0, 0);
+  scare.g.rotation.set(0, Math.atan2(scareDir.x, scareDir.z), 0);
+  const offset = V(0, 1.3, -0.65).applyQuaternion(scare.g.quaternion);
+  scare.g.position.copy(scareFrom).addScaledVector(scareDir, dist).sub(offset);
+  scare.g.position.y += lift;
+  scareFloor.position.set(scareFrom.x, scareFrom.y + floorY, scareFrom.z);
+  animateMonster(scare, time * 3, dt, t < 0.45 || t > 2.35 ? 2.5 : 0.2);
+  scare.head.rotation.set(tilt, 0, Math.sin(time * 30) * 0.08);
+  openMouth(scare, mouth);
+  for (const d of drops) {
+    if (!d.m.visible) continue;
+    d.v.y -= 4 * dt;
+    d.m.position.addScaledVector(d.v, dt);
+    if (d.m.position.y < scareFloor.position.y) { d.m.position.y = scareFloor.position.y + 0.005; d.v.set(0, 0, 0); }
+  }
+  const dark = (t > HIT_AT && t < HIT_AT + 0.18) || t > SCARE - 0.35;       // blink out on impact and at the end
+  scare.g.visible = scareFloor.visible = !dark;
+  scareScene.background = new THREE.Color().setRGB(dark ? 0 : bitten ? 0.2 : 0.04, 0, 0);
 }
 
 // ---------- menu: point with a controller and pull the trigger ----------
@@ -1277,7 +1376,7 @@ function readButtons(dt) {
 
 // ---------- multiplayer (peer to peer; the first player in is the host) ----------
 const MAX_PLAYERS = 6;
-const room = 'anthill13-' + (new URLSearchParams(location.search).get('room') || location.pathname)
+const room = 'anthill14-' + (new URLSearchParams(location.search).get('room') || location.pathname)
   .toLowerCase().replace(/[^a-z0-9]/g, '').slice(-40);
 const netLabel = document.getElementById('net');
 let peer = null, isHost = true, hostLink = null, myId = 'me';
@@ -1363,7 +1462,7 @@ function join() {
 function receiveWorld(d) {
   if (!d) return;
   if (d.type === 'caught') { startScare(); return; }
-  if (d.type === 'blood') { addStain(num(d.x), num(d.z)); return; }
+  if (d.type === 'corpse') { addCorpse(num(d.x), num(d.z), Math.abs(num(d.c) | 0), Math.abs(num(d.w) | 0) % 512); return; }
   if (d.type !== 'world') return;
   const ids = new Set();
   for (const [id, s] of d.players || []) if (id !== myId) { ids.add(id); receivePlayer(id, s); }
@@ -1395,8 +1494,10 @@ function hostUpdate(dt) {
   });
   stepMonster(monster, everyone, dt, id => {
     const victim = everyone.find(p => p.id === id);
-    addStain(victim.x, victim.z);
-    links.forEach(l => l.open && l.send({ type: 'blood', x: victim.x, z: victim.z }));
+    const look = id === myId ? { c: myColor, w: myWear } : others.get(id).s;
+    const body = { type: 'corpse', x: victim.x, z: victim.z, c: look.c, w: look.w };
+    addCorpse(body.x, body.z, body.c, body.w);
+    links.forEach(l => l.open && l.send(body));
     if (id === myId) { startScare(); return; }
     others.get(id).immune = 5;
     links.get(id)?.send({ type: 'caught' });
@@ -1516,6 +1617,8 @@ connect();
 setInterval(() => { if (isHost || renderer.xr.isPresenting) send(); }, 50);
 
 const clock = new THREE.Clock();
+let beastSpeed = 0;
+const lastBeast = { x: monster.x, z: monster.z };
 let time = 0;
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.033);
@@ -1537,9 +1640,12 @@ renderer.setAnimationLoop(() => {
   beast.g.position.set(monster.x, 0, monster.z);
   beast.g.rotation.y = monster.yaw;
   beast.g.position.x += Math.sin(time * 23) * (Math.sin(time * 1.3) > 0.8 ? 0.04 : 0);
-  animateMonster(beast, time, monster.chasing ? 13 : 5);
+  const walked = Math.hypot(monster.x - lastBeast.x, monster.z - lastBeast.z) / Math.max(dt, 0.001);
+  beastSpeed += ((walked < 8 ? walked : 0) - beastSpeed) * Math.min(1, dt * 8);
+  lastBeast.x = monster.x; lastBeast.z = monster.z;
+  animateMonster(beast, time, dt, beastSpeed);
   openMouth(beast, monster.chasing ? 0.35 + 0.35 * Math.abs(Math.sin(time * 8)) : 0.08);
-  updateSplats(dt);
+  updateCorpses(dt);
   updateScare(dt, time);
   renderer.render(scareTime > 0 ? scareScene : scene, camera);
 });
