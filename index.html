@@ -18,7 +18,7 @@
 </head>
 <body>
 <div id="info">
-  <b>Ant Hill · version 8</b> · Press Enter VR. Push off floors and walls with your hands.<br>
+  <b>Ant Hill · version 9</b> · Press Enter VR. Push off floors and walls with your hands.<br>
   Trigger and grip: close hand · A or X: flashlight · Y or ☰: menu · Right stick: turn · Hold B: unstuck (lobby only)<br>
   <span id="net">Connecting…</span>
 </div>
@@ -210,7 +210,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // ---------- tuning ----------
 const GRAVITY = 9.8, ARM_LENGTH = 1.25, JUMP_POWER = 1.45, MAX_SPEED = 8;
-const WALL_SLIDE = 1.6, LET_GO = 0.012, HAND_R = 0.07, BODY_R = 0.24;
+const WALL_SLIDE = 1.6, LET_GO = 0.008, HAND_R = 0.07, BODY_R = 0.24;
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
@@ -1049,7 +1049,11 @@ function move(dt) {
     }
     if (hand.touching) {
       hand.pos.copy(hand.anchor);
-      push.add(hand.anchor).sub(target);
+      // a surface can push you away but can never pull you toward it
+      const shove = hand.anchor.clone().sub(target);
+      const pull = shove.dot(hand.normal);
+      if (pull < 0) shove.addScaledVector(hand.normal, -pull);
+      push.add(shove);
       planted++;
     }
   }
@@ -1111,7 +1115,7 @@ function readButtons(dt) {
 
 // ---------- multiplayer (peer to peer; the first player in is the host) ----------
 const MAX_PLAYERS = 6;
-const room = 'anthill8-' + (new URLSearchParams(location.search).get('room') || location.pathname)
+const room = 'anthill9-' + (new URLSearchParams(location.search).get('room') || location.pathname)
   .toLowerCase().replace(/[^a-z0-9]/g, '').slice(-40);
 const netLabel = document.getElementById('net');
 let peer = null, isHost = true, hostLink = null, myId = 'me';
