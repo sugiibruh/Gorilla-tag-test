@@ -206,7 +206,7 @@ import { Reflector } from 'three/addons/objects/Reflector.js';
 
 // ---------- tuning ----------
 const GRAVITY = 9.8, ARM_LENGTH = 1.25, JUMP_BOOST = 1.15, HOP = 1.8, MAX_SPEED = 7;
-const HAND_R = 0.06, BODY_R = 0.24;
+const WALL_SLIDE = 1.6, LET_GO = 0.004, HAND_R = 0.06, BODY_R = 0.24;
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
@@ -510,7 +510,18 @@ function makeAnt(colorIndex) {
   blob(body, dark, V(0, -0.33, 0.29), V(0.04, 0.04, 0.06));
   blob(body, shell, V(0, -0.3, 0.5), V(0.18, 0.15, 0.23));
   const arms = [0, 1, 2, 3].map(() => mesh(stick, dark, null, null, root));
-  const hands = [0, 1].map(() => blob(root, shell, V(), V(HAND_R, HAND_R * 0.8, HAND_R)));
+  const hands = [-1, 1].map(side => {
+    const hand = new THREE.Group(); root.add(hand);
+    blob(hand, shell, V(0, 0, 0.01), V(0.045, 0.024, 0.05));          // palm
+    const finger = (a, b, c, d) => {
+      limb(hand, shell, a, b, 0.014); blob(hand, shell, b, V(0.016, 0.016, 0.016));
+      limb(hand, shell, b, c, 0.011); limb(hand, dark, c, d, 0.006);   // claw tip
+    };
+    for (const x of [-0.03, 0, 0.03])
+      finger(V(x * 0.8, 0, -0.025), V(x * 1.4, 0.012, -0.07), V(x * 1.6, -0.008, -0.105), V(x * 1.65, -0.03, -0.118));
+    finger(V(-side * 0.03, 0, 0.02), V(-side * 0.07, 0.002, -0.005), V(-side * 0.083, -0.012, -0.035), V(-side * 0.082, -0.028, -0.048));
+    return hand;
+  });
   return { root, head, body, arms, hands, yaw: 0 };
 }
 // headPos/headQuat in world space, hands = [left, right] world positions
@@ -527,6 +538,8 @@ function poseAnt(ant, headPos, headQuat, hands) {
     stretch(ant.arms[i * 2], shoulder, elbow, 0.028);
     stretch(ant.arms[i * 2 + 1], elbow, hands[i], 0.022);
     ant.hands[i].position.copy(hands[i]);
+    const d = hands[i].clone().sub(elbow).normalize();        // fingers follow the forearm
+    ant.hands[i].rotation.set(Math.asin(d.y) * 0.4, Math.atan2(-d.x, -d.z), 0, 'YXZ');
   });
 }
 let myColor = Math.floor(Math.random() * COLORS.length);
@@ -736,7 +749,12 @@ function move(dt) {
     if (!hand.touching && hand.pos.distanceTo(target) > 1) hand.pos.copy(target);
     if (hand.touching) {
       const off = target.clone().sub(hand.anchor);
-      if (off.dot(hand.normal) > 0.025 || off.length() > 0.9) hand.touching = false;
+      if (off.dot(hand.normal) > LET_GO || off.length() > 0.5) hand.touching = false;
+      else if (Math.abs(hand.normal.y) < 0.5) {              // walls are slippery
+        const slid = [hand.anchor.x, hand.anchor.y - WALL_SLIDE * dt, hand.anchor.z];
+        collide(slid, HAND_R);
+        hand.anchor.set(...slid);
+      }
     }
     if (!hand.touching) {
       const hit = sweep(hand.pos.toArray(), target.toArray(), HAND_R);
@@ -744,10 +762,10 @@ function move(dt) {
         const point = V(...hit.p), normal = V(...hit.n);
         hand.pos.copy(point);
         // grab only if you are still pressing into the surface
-        if (target.clone().sub(point).dot(normal) <= 0.025) {
+        if (target.clone().sub(point).dot(normal) <= LET_GO) {
           hand.touching = true;
           hand.anchor.copy(point); hand.normal.copy(normal);
-          if (speed > 0.25) impact(hand, hit.surface, speed);
+          if (speed > 0.6) impact(hand, hit.surface, speed);
         }
       } else {
         hand.pos.copy(target);
