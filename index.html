@@ -26,7 +26,8 @@ const GRAVITY = 9.8;
 const ARM_LENGTH = 1.25;   // reach multiplier
 const JUMP_BOOST = 1.15;   // launch strength
 const MAX_SPEED = 8;       // metres per second
-const HAND_RADIUS = 0.07;
+const HOP = 2.2;           // extra upward kick when you push off
+const HAND_RADIUS = 0.05;
 const BODY_HEIGHT = 0.6;   // eye height when resting on the ground
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -93,7 +94,7 @@ scene.add(ground);
 
 // Hands
 const handGeo = new THREE.SphereGeometry(HAND_RADIUS, 20, 14);
-const handMat = new THREE.MeshLambertMaterial({ color: 0x6b4a32 });
+const handMat = new THREE.MeshLambertMaterial({ color: 0x4a1c10 });
 const hands = [0, 1].map(i => {
   const grip = renderer.xr.getControllerGrip(i);
   rig.add(grip);
@@ -105,6 +106,76 @@ const hands = [0, 1].map(i => {
   grip.addEventListener('disconnected', () => { hand.source = null; hand.touching = false; mesh.visible = false; });
   return hand;
 });
+
+// Ant body (forward is -z, measured from your head)
+const shell = new THREE.MeshLambertMaterial({ color: 0x6e2a16 });
+const dark = new THREE.MeshLambertMaterial({ color: 0x2b100a });
+const ant = new THREE.Group();
+scene.add(ant);
+const ball = new THREE.SphereGeometry(1, 20, 14);
+const stick = new THREE.CylinderGeometry(1, 1, 1, 8);
+const UP = new THREE.Vector3(0, 1, 0);
+const vec = (x, y, z) => new THREE.Vector3(x, y, z);
+
+function blob(x, y, z, sx, sy, sz, mat = shell) {
+  const m = new THREE.Mesh(ball, mat);
+  m.position.set(x, y, z);
+  m.scale.set(sx, sy, sz);
+  ant.add(m);
+}
+function stretch(m, a, b, r) {
+  m.position.addVectors(a, b).multiplyScalar(0.5);
+  const d = b.clone().sub(a);
+  m.scale.set(r, d.length(), r);
+  m.quaternion.setFromUnitVectors(UP, d.normalize());
+}
+function limb(parent, a, b, r = 0.022) {
+  const m = new THREE.Mesh(stick, dark);
+  parent.add(m);
+  if (a) stretch(m, a, b, r);
+  return m;
+}
+
+blob(0, -0.30, 0.12, 0.13, 0.11, 0.18);        // thorax
+blob(0, -0.33, 0.32, 0.04, 0.04, 0.06, dark);  // waist
+blob(0, -0.30, 0.55, 0.19, 0.16, 0.24);        // abdomen
+for (const side of [-1, 1]) {
+  // two pairs of back legs
+  for (const z of [0.1, 0.24]) {
+    const knee = vec(side * 0.32, -0.25, z + z - 0.05);
+    limb(ant, vec(side * 0.09, -0.33, z), knee);
+    limb(ant, knee, vec(side * 0.42, -0.56, z * 3 - 0.1));
+  }
+  // antennae
+  const bend = vec(side * 0.14, 0.12, -0.28);
+  limb(ant, vec(side * 0.05, 0.05, -0.1), bend, 0.007);
+  limb(ant, bend, vec(side * 0.2, 0.07, -0.42), 0.006);
+  blob(side * 0.2, 0.07, -0.42, 0.014, 0.014, 0.014, dark);
+}
+
+// Front legs stretch from your shoulders to your hands
+const arms = [limb(scene), limb(scene), limb(scene), limb(scene)];
+const look = new THREE.Vector3();
+
+function updateAnt() {
+  camera.getWorldDirection(look);
+  // keep the last heading when looking straight up or down
+  if (Math.hypot(look.x, look.z) > 0.3) ant.rotation.y = Math.atan2(-look.x, -look.z);
+  ant.position.copy(getHead());
+  ant.visible = renderer.xr.isPresenting;
+  ant.updateMatrixWorld(true);
+  hands.forEach((hand, i) => {
+    const upper = arms[i * 2], lower = arms[i * 2 + 1];
+    upper.visible = lower.visible = !!hand.source;
+    if (!hand.source) return;
+    const side = hand.source.handedness === 'left' ? -1 : 1;
+    const shoulder = ant.localToWorld(vec(side * 0.11, -0.27, 0.02));
+    const elbow = shoulder.clone().lerp(hand.mesh.position, 0.5);
+    elbow.add(vec(side * 0.12, 0.1, 0).applyQuaternion(ant.quaternion));
+    stretch(upper, shoulder, elbow, 0.028);
+    stretch(lower, elbow, hand.mesh.position, 0.022);
+  });
+}
 
 const velocity = new THREE.Vector3();
 const history = [];
@@ -214,7 +285,10 @@ function move(dt) {
     // Launch with the average speed of the last few frames
     velocity.set(0, 0, 0);
     history.forEach(v => velocity.add(v));
-    velocity.multiplyScalar(JUMP_BOOST / history.length).clampLength(0, MAX_SPEED);
+    velocity.multiplyScalar(JUMP_BOOST / history.length);
+    // Hop only after a real push, not when gently lifting a hand
+    if (velocity.length() > 0.7) velocity.y = Math.max(velocity.y, 0) + HOP;
+    velocity.clampLength(0, MAX_SPEED);
     history.length = 0;
   }
 
@@ -236,6 +310,7 @@ renderer.setAnimationLoop(() => {
     readButtons();
     move(dt);
   }
+  updateAnt();
   sky.position.copy(getHead());
   renderer.render(scene, camera);
 });
