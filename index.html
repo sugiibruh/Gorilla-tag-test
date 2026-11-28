@@ -18,7 +18,7 @@
 </head>
 <body>
 <div id="info">
-  <b>Ant Hill · version 11</b> · Press Enter VR. Push off floors and walls with your hands.<br>
+  <b>Ant Hill · version 12</b> · Press Enter VR. Push off floors and walls with your hands.<br>
   Trigger and grip: close hand · A or X: flashlight · Y or ☰: menu · Right stick: turn · Hold B: unstuck (lobby only)<br>
   <span id="net">Connecting…</span>
 </div>
@@ -26,7 +26,7 @@
 <!-- Game rules and physics. No graphics code in this block. -->
 <script id="logic">
 const CELL = 2.4;
-// # wall, L lobby, s safe side tunnel, D hazard door, T danger tunnel
+// # wall, L lobby, r back room, s safe side tunnel, D hazard door, T danger tunnel
 const MAP = [
   "###############",
   "#TTTTT#TTTTTTT#",
@@ -43,6 +43,10 @@ const MAP = [
   "#s##LLLLLLL####",
   "#sssLLLLLLL####",
   "####LLLLLLL####",
+  "#######r#######",
+  "#####rrrrr#####",
+  "#####rrrrr#####",
+  "#####rrrrr#####",
   "###############"
 ];
 const DOOR = { col: 7, row: 8 };
@@ -52,7 +56,7 @@ const colOf = x => Math.round(x / CELL) + 7;
 const rowOf = z => Math.round(z / CELL) + 8;
 const cellAt = (x, z) => (MAP[rowOf(z)] || '')[colOf(x)] || '#';
 const isDanger = (x, z) => cellAt(x, z) === 'T';
-const ceilingOf = ch => ch === 'L' ? 7 : 2.8;
+const ceilingOf = ch => ch === 'L' ? 7 : ch === 'r' ? 3.5 : 2.8;
 
 const HOLE = { x0: -3.6, x1: 3.6, z0: 6, z1: 10.8 };
 const boxes = [];                            // solid axis-aligned boxes
@@ -63,7 +67,7 @@ function addBox(x0, y0, z0, x1, y1, z1, surface) {
 }
 function buildMapBoxes() {
   const h = CELL / 2;
-  addBox(-20, -1, -22, 20, 0, 20, 'dirt');   // floor
+  addBox(-20, -1, -22, 20, 0, 30, 'dirt');   // floor
   MAP.forEach((line, r) => [...line].forEach((ch, c) => {
     const x = cellX(c), z = cellZ(r);
     if (ch === '#') {
@@ -229,7 +233,7 @@ document.body.appendChild(VRButton.createButton(renderer));
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x070403);
 scene.fog = new THREE.Fog(0x070403, 5, 28);
-const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 80);
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 100);
 camera.position.set(0, 1.0, 0);
 const rig = new THREE.Group();
 rig.add(camera);
@@ -398,7 +402,7 @@ const limb = (parent, mat, a, b, r) => { const m = mesh(stick, mat, null, null, 
 
 // ---------- world ----------
 buildMapBoxes();
-const floor = mesh(new THREE.PlaneGeometry(40, 42), floorMat, V(0, 0, -1));
+const floor = mesh(new THREE.PlaneGeometry(40, 52), floorMat, V(0, 0, 4));
 floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;
 
 { // flat walls and ceilings, merged into one mesh
@@ -442,6 +446,7 @@ function lamp(x, y, z, color, power, range) {
 }
 lamp(-4, 4.5, 6, 0xffa95c, 14, 14);
 lamp(4, 4.5, 11, 0xffa95c, 14, 14);
+lamp(0, 3, cellZ(17), 0xffa95c, 8, 10);       // back room
 lamp(cellX(1), 2.2, cellZ(12), 0x66ffbb, 4, 9);
 
 // ---------- sunny sky seen through the hole ----------
@@ -1216,7 +1221,7 @@ function readButtons(dt) {
 
 // ---------- multiplayer (peer to peer; the first player in is the host) ----------
 const MAX_PLAYERS = 6;
-const room = 'anthill11-' + (new URLSearchParams(location.search).get('room') || location.pathname)
+const room = 'anthill12-' + (new URLSearchParams(location.search).get('room') || location.pathname)
   .toLowerCase().replace(/[^a-z0-9]/g, '').slice(-40);
 const netLabel = document.getElementById('net');
 let peer = null, isHost = true, hostLink = null, myId = 'me';
