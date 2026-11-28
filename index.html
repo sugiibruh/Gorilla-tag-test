@@ -18,7 +18,7 @@
 </head>
 <body>
 <div id="info">
-  <b>Ant Hill · version 10</b> · Press Enter VR. Push off floors and walls with your hands.<br>
+  <b>Ant Hill · version 11</b> · Press Enter VR. Push off floors and walls with your hands.<br>
   Trigger and grip: close hand · A or X: flashlight · Y or ☰: menu · Right stick: turn · Hold B: unstuck (lobby only)<br>
   <span id="net">Connecting…</span>
 </div>
@@ -274,10 +274,10 @@ function updateMusic(inLobby) {
     nextBeat += 0.45; beat++;
   }
 }
-function output(pos) {
+function output(pos, far) {
   const g = ac.createGain();
   if (!pos) { g.connect(master); return g; }
-  const p = new PannerNode(ac, { panningModel: 'HRTF', refDistance: 1.5, rolloffFactor: 1.4,
+  const p = new PannerNode(ac, { panningModel: 'HRTF', refDistance: far ? 4 : 1.5, rolloffFactor: far ? 1.1 : 1.4,
     positionX: pos.x, positionY: pos.y, positionZ: pos.z });
   g.connect(p); p.connect(master); p.connect(echo);
   return g;
@@ -304,20 +304,18 @@ function tone(out, delay, dur, freq, vol, type = 'sine', endFreq) {
   if (endFreq) o.frequency.exponentialRampToValueAtTime(endFreq, t + dur);
   o.connect(envelope(out, t, dur, vol)); o.start(t); o.stop(t + dur + 0.05);
 }
-function footstep(o, v, thud, low, grit, delay = 0) {
-  const pitch = rand(0.85, 1.15);                       // no two steps sound the same
-  noise(o, delay, 0.08, thud * pitch, 0.7 * v);
-  tone(o, delay, 0.09, low * pitch, 0.4 * v, 'sine', low * 0.5);
-  for (let i = 0; i < 6; i++)
-    noise(o, delay + 0.035 + i * rand(0.008, 0.018), 0.022, grit * rand(0.7, 1.4), rand(0.08, 0.2) * v, 'bandpass');
+function footstep(o, v, pitch, delay = 0) {            // a tiny insect-foot tap
+  const k = pitch * rand(0.85, 1.15);
+  noise(o, delay, 0.018, k, 0.5 * v, 'bandpass');
+  tone(o, delay, 0.022, k * 0.45, 0.12 * v, 'triangle', k * 0.25);
 }
 const SOUNDS = {
-  dirt: (o, v) => footstep(o, v, 500, 85, 1800),
-  rock: (o, v) => footstep(o, v, 1100, 140, 3500),
-  root: (o, v) => footstep(o, v, 800, 170, 900),
-  metal: (o, v) => { footstep(o, v, 900, 120, 2500); [310, 744].forEach(f => tone(o, 0, 0.2, f, 0.06 * v, 'triangle')); },
-  land: (o, v) => { footstep(o, v * 1.5, 400, 65, 1400); footstep(o, v, 600, 90, 2200, 0.07); },
-  scrape: (o, v) => noise(o, 0, 0.3, 1800, 0.18 * v, 'bandpass', 700),
+  dirt: (o, v) => footstep(o, v, 2200),
+  rock: (o, v) => footstep(o, v, 3600),
+  root: (o, v) => footstep(o, v, 1500),
+  metal: (o, v) => { footstep(o, v, 3000); tone(o, 0, 0.07, 1900, 0.05 * v, 'triangle'); },
+  land: (o, v) => [0, 0.035, 0.08].forEach(d => footstep(o, v, 1800, d)),
+  scrape: (o, v) => [0, 0.07, 0.15].forEach(d => footstep(o, v * 0.35, 2800, d)),
   torchOn: o => { tone(o, 0, 0.04, 1800, 0.25, 'square'); tone(o, 0.05, 0.05, 2600, 0.2, 'square'); },
   torchOff: o => { tone(o, 0, 0.04, 1300, 0.25, 'square'); tone(o, 0.05, 0.05, 700, 0.2, 'square'); },
   button: o => { tone(o, 0, 0.08, 220, 0.7, 'square', 90); noise(o, 0.07, 0.06, 4000, 0.5, 'highpass'); tone(o, 0.15, 0.25, 520, 0.2, 'square'); },
@@ -332,13 +330,18 @@ const SOUNDS = {
   dirtfall: o => { for (let i = 0; i < 14; i++) noise(o, i * rand(0.03, 0.09), 0.05, rand(500, 2000), 0.2); },
   growl: o => { tone(o, 0, 1.6, 70, 0.5, 'sawtooth', 45); noise(o, 0, 1.6, 250, 0.4); },
   insect: o => { for (let i = 0; i < 12; i++) tone(o, i * 0.07, 0.04, rand(3800, 4200), 0.05); },
+  call: o => { tone(o, 0, 0.9, 190, 0.7, 'sawtooth', 95); noise(o, 0, 0.9, 1400, 0.6, 'bandpass', 500);
+    for (let i = 0; i < 6; i++) noise(o, 0.9 + i * 0.06, 0.03, 3200, 0.6, 'bandpass'); },
+  stomp: (o, v) => { tone(o, 0, 0.14, 75, 0.9 * v, 'sine', 35); noise(o, 0, 0.08, 900, 0.6 * v); },
+  bite: o => { noise(o, 0, 0.12, 2500, 1.0, 'bandpass'); tone(o, 0, 0.25, 130, 0.9, 'square', 40);
+    noise(o, 0.05, 0.4, 600, 0.9, 'lowpass', 150); },
   screech: o => {
     for (const f of [620, 890, 1370]) tone(o, 0, 1.0, f, 0.3, 'sawtooth', f * rand(1.6, 2.2));
     noise(o, 0, 1.0, 3000, 0.8, 'bandpass', 800);
   }
 };
-function sound(name, pos, vol = 1) {
-  if (ac && ac.state === 'running') SOUNDS[name](output(pos), vol);
+function sound(name, pos, vol = 1, far = false) {
+  if (ac && ac.state === 'running') SOUNDS[name](output(pos, far), vol);
 }
 
 // ---------- textures and materials ----------
@@ -664,7 +667,9 @@ function poseAnt(ant, headPos, headQuat, hands, handQuats) {
   [0, 1].forEach(i => {
     const side = i ? 1 : -1;
     const shoulder = V(side * 0.19, -0.23, 0.05).applyQuaternion(turn).add(headPos);
-    const reach = hands[i].clone().sub(shoulder);
+    const handQ = handQuats[i].clone().multiply(GRIP_FIX[i]);
+    const wrist = V(0, 0, 0.085).applyQuaternion(handQ).add(hands[i]);   // back end of the hand
+    const reach = wrist.clone().sub(shoulder);
     const length = reach.length();
     const along = reach.normalize();
     // the elbow bends less as you reach out, and the arm is straight at full reach
@@ -674,11 +679,11 @@ function poseAnt(ant, headPos, headQuat, hands, handQuats) {
     out.addScaledVector(along, -out.dot(along)).normalize();
     const elbow = shoulder.clone().addScaledVector(along, half).addScaledVector(out, bend);
     stretch(ant.arms[i * 2], shoulder, elbow, 0.036);
-    stretch(ant.arms[i * 2 + 1], elbow, hands[i], 0.028);
+    stretch(ant.arms[i * 2 + 1], elbow, wrist, 0.028);
     ant.elbows[i].position.copy(elbow);
-    ant.wrists[i].position.copy(hands[i]);
+    ant.wrists[i].position.copy(wrist);
     ant.hands[i].position.copy(hands[i]);
-    ant.hands[i].quaternion.copy(handQuats[i]).multiply(GRIP_FIX[i]);
+    ant.hands[i].quaternion.copy(handQ);
   });
 }
 const cleanName = n => String(n ?? '').toUpperCase().replace(/[^A-Z0-9 ]/g, '').slice(0, 12);
@@ -774,13 +779,27 @@ function makeMonster(basic) {
   const eyes = new THREE.MeshBasicMaterial({ color: 0xe9ffd8, fog: false });
   const g = new THREE.Group(), head = new THREE.Group(), legs = [];
   const blob = (p, s, mat = hide, parent = g) => mesh(ball, mat, p, s, parent);
+  const gum = new M({ color: 0x4a0808 }), tooth = new M({ color: 0xded6b8 });
+  const fang = (parent, x, y, z, down) => {
+    const f = mesh(CONE, tooth, V(x, y, z), V(0.022, 0.085, 0.022), parent);
+    if (down) f.rotation.x = Math.PI;
+  };
   head.position.set(0, 1.35, -0.65); g.add(head);
   blob(V(0, 0, 0), V(0.34, 0.27, 0.32), hide, head);
   blob(V(-0.17, 0.07, -0.25), V(0.09, 0.11, 0.07), eyes, head);   // mismatched eyes
   blob(V(0.15, 0.02, -0.27), V(0.055, 0.06, 0.05), eyes, head);
+  blob(V(0, -0.15, -0.2), V(0.17, 0.07, 0.13), gum, head);                       // inside of the mouth
+  for (let i = -2; i <= 2; i++) fang(head, i * 0.055, -0.19, -0.31 + Math.abs(i) * 0.02, true);
+  const lower = new THREE.Group(); lower.position.set(0, -0.19, -0.14); head.add(lower);
+  blob(V(0, -0.03, -0.09), V(0.17, 0.045, 0.14), rot, lower);
+  for (let i = -2; i <= 2; i++) fang(lower, i * 0.055, 0.025, -0.18 + Math.abs(i) * 0.02, false);
+  const pincers = [-1, 1].map(s => {
+    const jaw = new THREE.Group(); jaw.position.set(s * 0.18, -0.15, -0.22); head.add(jaw);
+    limb(jaw, rot, V(), V(s * 0.09, -0.07, -0.21), 0.045);
+    limb(jaw, rot, V(s * 0.09, -0.07, -0.21), V(-s * 0.13, -0.09, -0.32), 0.03);
+    return { jaw, s };
+  });
   for (const s of [-1, 1]) {
-    limb(head, rot, V(s * 0.17, -0.16, -0.24), V(s * 0.27, -0.3, -0.45), 0.045);
-    limb(head, rot, V(s * 0.27, -0.3, -0.45), V(s * 0.04, -0.32, -0.55), 0.03);
     limb(head, rot, V(s * 0.1, 0.22, -0.15), V(s * 0.45, 0.55, -0.3), 0.022);
     limb(head, rot, V(s * 0.45, 0.55, -0.3), V(s * (0.4 + 0.25 * (s > 0)), 0.35, -0.65), 0.017);
   }
@@ -808,7 +827,11 @@ function makeMonster(basic) {
     legs.push(leg);
   });
   scene.add(g);
-  return { g, head, legs };
+  return { g, head, legs, lower, pincers };
+}
+function openMouth(m, open) {                    // 0 shut, 1 wide
+  m.lower.rotation.x = -open * 0.95;
+  m.pincers.forEach(({ jaw, s }) => jaw.rotation.y = -s * open * 0.85);
 }
 function animateMonster(m, time, speed) {
   m.legs.forEach((leg, i) => {
@@ -824,27 +847,90 @@ const beast = makeMonster(false);
 const scareScene = new THREE.Scene();
 const scare = makeMonster(true);
 scareScene.add(scare.g);
-let scareTime = 0;
+const SCARE = 2.2, BITE_AT = 0.85;
+let scareTime = 0, bitten = false;
+const bloodMat = new THREE.MeshBasicMaterial({ color: 0x9a0000, fog: false });
+const drops = Array.from({ length: 70 }, () => {
+  const m = mesh(ball, bloodMat, V(), V(0.01, 0.01, 0.01), scareScene);
+  m.visible = false;
+  return { m, v: V() };
+});
+const splatTex = canvasTex(256, 256, g => {
+  g.fillStyle = '#8c0000';
+  const dot = (x, y, r) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+  dot(128, 128, 38);
+  for (let i = 0; i < 90; i++) {
+    const a = rand(0, 7), d = rand(20, 120);
+    dot(128 + Math.cos(a) * d, 128 + Math.sin(a) * d, rand(2, 15) * (1 - d / 160));
+  }
+});
+const splatMat = () => new THREE.MeshBasicMaterial({ map: splatTex, transparent: true, depthWrite: false, fog: false });
+// blood on your view after the bite
+const screenBlood = mesh(new THREE.PlaneGeometry(0.9, 0.9), splatMat(), V(), null, scareScene);
+screenBlood.material.depthTest = false; screenBlood.renderOrder = 5; screenBlood.visible = false;
+// stains left on the tunnel floor where someone was caught
+const stains = Array.from({ length: 6 }, () => {
+  const m = mesh(new THREE.PlaneGeometry(1.5, 1.5), splatMat());
+  m.rotation.x = -Math.PI / 2; m.visible = false;
+  return { m, life: 0 };
+});
+let nextStain = 0;
+function addStain(x, z) {
+  const stain = stains[nextStain++ % stains.length];
+  stain.m.position.set(x, 0.015 + (nextStain % 6) * 0.001, z);
+  stain.m.rotation.z = rand(0, 7);
+  stain.life = 25;
+}
+function updateSplats(dt) {
+  for (const stain of stains) {
+    stain.life -= dt;
+    stain.m.visible = stain.life > 0;
+    stain.m.material.opacity = Math.min(1, stain.life / 5);
+  }
+}
 function startScare() {
   if (scareTime > 0) return;
-  scareTime = 1.3;
+  scareTime = SCARE; bitten = false;
+  drops.forEach(d => d.m.visible = false);
+  screenBlood.visible = false;
   sound('screech');
-  for (const hand of hands) hand.source?.gamepad?.hapticActuators?.[0]?.pulse(1, 800);
 }
 function updateScare(dt, time) {
   if (scareTime <= 0) return;
   scareTime -= dt;
   if (scareTime <= 0) { goHome(); return; }
+  const t = SCARE - scareTime;
   const head = getHead();
   const fwd = camera.getWorldDirection(V()); fwd.y *= 0.3; fwd.normalize();
-  const rush = Math.min(1, (1.3 - scareTime) / 0.45);
-  const dist = 2.1 - 1.45 * rush;
+  // rush in, gape, then lunge and snap shut
+  const rush = Math.min(1, t / 0.45);
+  const lunge = Math.min(1, Math.max(0, (t - BITE_AT + 0.12) / 0.12));
+  const dist = 2.1 - 1.3 * rush - 0.28 * lunge;
+  const mouth = t < 0.35 ? 0.2 : t < BITE_AT ? Math.min(1, (t - 0.35) * 4) : 0.05;
   scare.g.rotation.set(0, Math.atan2(fwd.x, fwd.z), 0);            // face you
-  const headOffset = V(0, 1.35, -0.65).applyQuaternion(scare.g.quaternion);
+  const headOffset = V(0, 1.22, -0.65).applyQuaternion(scare.g.quaternion);
   scare.g.position.copy(head).addScaledVector(fwd, dist).sub(headOffset);
-  scare.g.position.x += rand(-0.025, 0.025);
+  if (t < BITE_AT) scare.g.position.x += rand(-0.02, 0.02);
   animateMonster(scare, time * 4, 12);
-  scareScene.background = new THREE.Color().setRGB(Math.sin(time * 45) > 0.4 ? 0.45 : 0, 0, 0);
+  scare.head.rotation.set(0, 0, 0);
+  openMouth(scare, mouth);
+
+  if (!bitten && t >= BITE_AT) {
+    bitten = true;
+    sound('bite');
+    for (const hand of hands) hand.source?.gamepad?.hapticActuators?.[0]?.pulse(1, 600);
+    for (const d of drops) {
+      d.m.position.copy(head).addScaledVector(fwd, 0.45).add(V(rand(-0.12, 0.12), rand(-0.2, 0), rand(-0.12, 0.12)));
+      d.v.set(rand(-1.3, 1.3), rand(-0.4, 1.8), rand(-1.3, 1.3));
+      d.m.scale.setScalar(rand(0.006, 0.022));
+      d.m.visible = true;
+    }
+    screenBlood.position.copy(head).addScaledVector(camera.getWorldDirection(V()), 0.5);
+    screenBlood.lookAt(head);
+    screenBlood.visible = true;
+  }
+  if (bitten) for (const d of drops) { d.v.y -= 4 * dt; d.m.position.addScaledVector(d.v, dt); }
+  scareScene.background = new THREE.Color().setRGB(bitten ? 0.16 : Math.sin(time * 45) > 0.4 ? 0.45 : 0, 0, 0);
 }
 
 // ---------- menu: point with a controller and pull the trigger ----------
@@ -1130,7 +1216,7 @@ function readButtons(dt) {
 
 // ---------- multiplayer (peer to peer; the first player in is the host) ----------
 const MAX_PLAYERS = 6;
-const room = 'anthill10-' + (new URLSearchParams(location.search).get('room') || location.pathname)
+const room = 'anthill11-' + (new URLSearchParams(location.search).get('room') || location.pathname)
   .toLowerCase().replace(/[^a-z0-9]/g, '').slice(-40);
 const netLabel = document.getElementById('net');
 let peer = null, isHost = true, hostLink = null, myId = 'me';
@@ -1216,6 +1302,7 @@ function join() {
 function receiveWorld(d) {
   if (!d) return;
   if (d.type === 'caught') { startScare(); return; }
+  if (d.type === 'blood') { addStain(num(d.x), num(d.z)); return; }
   if (d.type !== 'world') return;
   const ids = new Set();
   for (const [id, s] of d.players || []) if (id !== myId) { ids.add(id); receivePlayer(id, s); }
@@ -1246,6 +1333,9 @@ function hostUpdate(dt) {
     if (o.s && now - o.seen < 2000) everyone.push({ id, x: o.s.h[0], z: o.s.h[2], noise: o.s.n, immune: o.immune > 0 });
   });
   stepMonster(monster, everyone, dt, id => {
+    const victim = everyone.find(p => p.id === id);
+    addStain(victim.x, victim.z);
+    links.forEach(l => l.open && l.send({ type: 'blood', x: victim.x, z: victim.z }));
     if (id === myId) { startScare(); return; }
     others.get(id).immune = 5;
     links.get(id)?.send({ type: 'caught' });
@@ -1292,15 +1382,17 @@ function updateDoor(dt, time) {
   }
 }
 
-let breathWait = 0, chitterWait = 0, ambientWait = 3, beastStep = 0;
+let breathWait = 0, chitterWait = 0, ambientWait = 3, beastStep = 0, callWait = 2;
 function updateAmbience(dt) {
   const at = V(monster.x, 1.2, monster.z);
-  breathWait -= dt; chitterWait -= dt; ambientWait -= dt; beastStep -= dt;
-  if (breathWait <= 0) { sound('breath', at, monster.chasing ? 1.4 : 0.8); breathWait = monster.chasing ? 1.9 : 3.5; }
-  if (chitterWait <= 0) { sound('chitter', at, monster.chasing ? 1.5 : 0.8); chitterWait = monster.chasing ? rand(0.5, 1.2) : rand(3, 7); }
-  if (beastStep <= 0) { sound('scratch', at, monster.chasing ? 1.2 : 0.5); beastStep = monster.chasing ? 0.7 : 1.8; }
+  const hunting = monster.chasing;
+  breathWait -= dt; chitterWait -= dt; ambientWait -= dt; beastStep -= dt; callWait -= dt;
+  if (breathWait <= 0) { sound('breath', at, hunting ? 1.4 : 1, true); breathWait = hunting ? 1.9 : 3; }
+  if (chitterWait <= 0) { sound('chitter', at, hunting ? 1.5 : 1, true); chitterWait = hunting ? rand(0.5, 1) : rand(2, 4); }
+  if (beastStep <= 0) { sound('stomp', at, hunting ? 1 : 0.7, true); beastStep = hunting ? 0.28 : 0.65; }
+  if (callWait <= 0) { sound('call', at, hunting ? 1.2 : 0.8, true); callWait = hunting ? 2.2 : rand(5, 8); }
   if (ambientWait <= 0) {
-    const names = ['insect', 'dirtfall', 'scratch', 'insect', 'growl'];
+    const names = ['insect', 'dirtfall', 'insect'];
     const pos = V(head.x + rand(-9, 9), rand(0.5, 3), head.z + rand(-9, 9));
     sound(names[Math.floor(Math.random() * names.length)], pos, 0.7);
     ambientWait = rand(3, 8);
@@ -1384,6 +1476,8 @@ renderer.setAnimationLoop(() => {
   beast.g.rotation.y = monster.yaw;
   beast.g.position.x += Math.sin(time * 23) * (Math.sin(time * 1.3) > 0.8 ? 0.04 : 0);
   animateMonster(beast, time, monster.chasing ? 13 : 5);
+  openMouth(beast, monster.chasing ? 0.35 + 0.35 * Math.abs(Math.sin(time * 8)) : 0.08);
+  updateSplats(dt);
   updateScare(dt, time);
   renderer.render(scareTime > 0 ? scareScene : scene, camera);
 });
