@@ -18,7 +18,7 @@
 </head>
 <body>
 <div id="info">
-  <b>Ant Hill</b> · Press Enter VR. Push off floors and walls with your hands.<br>
+  <b>Ant Hill · version 4</b> · Press Enter VR. Push off floors and walls with your hands.<br>
   Trigger: flashlight · Right stick: turn · Hold B or Y: unstuck (lobby only)<br>
   <span id="net">Connecting…</span>
 </div>
@@ -319,16 +319,26 @@ function canvasTex(w, h, draw, repeat) {
   if (repeat) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(repeat, repeat); }
   return t;
 }
-const speckle = (base, repeat) => canvasTex(128, 128, g => {
-  g.fillStyle = base; g.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 1100; i++) {
-    g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '190,140,90'},${rand(0.08, 0.35)})`;
-    g.beginPath(); g.arc(rand(0, 128), rand(0, 128), rand(0.6, 3.5), 0, 7); g.fill();
+const gravel = (base, repeat) => canvasTex(256, 256, g => {
+  const rgb = [1, 3, 5].map(i => parseInt(base.slice(i, i + 2), 16));
+  const shade = k => `rgb(${rgb.map(v => Math.min(255, Math.round(v * k))).join(',')})`;
+  g.fillStyle = shade(0.8); g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 900; i++) {
+    const x = rand(0, 256), y = rand(0, 256), r = rand(3, 10), k = rand(0.75, 1.4);
+    const shape = Array.from({ length: 7 }, (_, j) => [j * 0.9 + rand(-0.25, 0.25), r * rand(0.65, 1.15)]);
+    const stone = (ox, oy, scale, color) => {
+      g.fillStyle = color; g.beginPath();
+      shape.forEach(([a, d]) => g.lineTo(x + ox + Math.cos(a) * d * scale, y + oy + Math.sin(a) * d * scale));
+      g.fill();
+    };
+    stone(2, 2, 1, shade(0.45));          // shadow
+    stone(0, 0, 1, shade(k));             // pebble
+    stone(-1, -1, 0.45, shade(k * 1.2));  // highlight
   }
 }, repeat);
 const lambert = (color, map) => new THREE.MeshLambertMaterial({ color, map });
-const dirtMat = lambert(0xffffff, speckle('#5a3b24', 1));
-const floorMat = lambert(0xffffff, speckle('#4a3120', 30));
+const dirtMat = lambert(0xffffff, gravel('#5a3b24', 1));
+const floorMat = lambert(0xffffff, gravel('#4a3120', 30));
 const rockMat = lambert(0x77706a);
 const rootMat = lambert(0x8a6a45);
 const metalMat = lambert(0x5d6368);
@@ -500,32 +510,34 @@ function makeAnt(colorIndex) {
     limb(head, dark, V(s * 0.05, 0.11, -0.07), V(s * 0.14, 0.26, -0.14), 0.01);   // antennae
     limb(head, dark, V(s * 0.14, 0.26, -0.14), V(s * 0.19, 0.24, -0.27), 0.009);
     blob(head, dark, V(s * 0.19, 0.24, -0.27), V(0.02, 0.02, 0.02));
-    for (const z of [0.08, 0.22]) {                                               // four back legs
-      const knee = V(s * 0.3, -0.24, z * 2 - 0.05);
-      limb(body, dark, V(s * 0.08, -0.34, z), knee, 0.022);
-      limb(body, dark, knee, V(s * 0.38, -0.55, z * 3 - 0.1), 0.018);
-    }
+    blob(body, shell, V(s * 0.17, -0.23, 0.06), V(0.09, 0.09, 0.09));             // shoulders
   }
-  blob(body, shell, V(0, -0.3, 0.1), V(0.13, 0.12, 0.17));
-  blob(body, dark, V(0, -0.33, 0.29), V(0.04, 0.04, 0.06));
-  blob(body, shell, V(0, -0.3, 0.5), V(0.18, 0.15, 0.23));
+  limb(head, metalMat, V(0, 0.11, -0.08), V(0, 0.13, -0.17), 0.035);              // headlamp
+  blob(head, shineMat, V(0, 0.13, -0.17), V(0.03, 0.03, 0.008));
+  blob(body, shell, V(0, -0.25, 0.07), V(0.2, 0.15, 0.15));                       // broad chest
+  blob(body, dark, V(0, -0.37, 0.08), V(0.11, 0.07, 0.09));                       // pinched waist
+  blob(body, shell, V(0, -0.45, 0.09), V(0.14, 0.11, 0.13));                      // rounded bottom
   const arms = [0, 1, 2, 3].map(() => mesh(stick, dark, null, null, root));
+  const elbows = [0, 1].map(() => blob(root, dark, V(), V(0.034, 0.034, 0.034)));
   const hands = [-1, 1].map(side => {
     const hand = new THREE.Group(); root.add(hand);
-    blob(hand, shell, V(0, 0, 0.01), V(0.045, 0.024, 0.05));          // palm
+    blob(hand, shell, V(0, 0, 0.01), V(0.045, 0.024, 0.05));                      // palm
     const finger = (a, b, c, d) => {
       limb(hand, shell, a, b, 0.014); blob(hand, shell, b, V(0.016, 0.016, 0.016));
-      limb(hand, shell, b, c, 0.011); limb(hand, dark, c, d, 0.006);   // claw tip
+      limb(hand, shell, b, c, 0.011); limb(hand, dark, c, d, 0.006);              // claw tip
     };
     for (const x of [-0.03, 0, 0.03])
       finger(V(x * 0.8, 0, -0.025), V(x * 1.4, 0.012, -0.07), V(x * 1.6, -0.008, -0.105), V(x * 1.65, -0.03, -0.118));
     finger(V(-side * 0.03, 0, 0.02), V(-side * 0.07, 0.002, -0.005), V(-side * 0.083, -0.012, -0.035), V(-side * 0.082, -0.028, -0.048));
     return hand;
   });
-  return { root, head, body, arms, hands, yaw: 0 };
+  return { root, head, body, arms, elbows, hands, yaw: 0 };
 }
-// headPos/headQuat in world space, hands = [left, right] world positions
-function poseAnt(ant, headPos, headQuat, hands) {
+// Controller angle to hand angle: palms face each other when you hold them naturally
+const GRIP_FIX = [Math.PI / 2, -Math.PI / 2].map(a => new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), a));
+const UPPER = 0.32;                                  // length of each half of an arm
+// headPos/headQuat in world space; hands and handQuats are [left, right]
+function poseAnt(ant, headPos, headQuat, hands, handQuats) {
   ant.head.position.copy(headPos); ant.head.quaternion.copy(headQuat);
   const look = V(0, 0, -1).applyQuaternion(headQuat);
   if (Math.hypot(look.x, look.z) > 0.3) ant.yaw = Math.atan2(-look.x, -look.z);
@@ -533,13 +545,21 @@ function poseAnt(ant, headPos, headQuat, hands) {
   const turn = new THREE.Quaternion().setFromAxisAngle(UP, ant.yaw);
   [0, 1].forEach(i => {
     const side = i ? 1 : -1;
-    const shoulder = V(side * 0.11, -0.27, 0.02).applyQuaternion(turn).add(headPos);
-    const elbow = shoulder.clone().lerp(hands[i], 0.5).add(V(side * 0.12, 0.09, 0).applyQuaternion(turn));
-    stretch(ant.arms[i * 2], shoulder, elbow, 0.028);
-    stretch(ant.arms[i * 2 + 1], elbow, hands[i], 0.022);
+    const shoulder = V(side * 0.19, -0.23, 0.05).applyQuaternion(turn).add(headPos);
+    const reach = hands[i].clone().sub(shoulder);
+    const length = reach.length();
+    const along = reach.normalize();
+    // the elbow bends less as you reach out, and the arm is straight at full reach
+    const half = Math.max(length / 2, 0.001);
+    const bend = Math.sqrt(Math.max(0, UPPER * UPPER - half * half));
+    const out = V(side, -0.5, 0.5).applyQuaternion(turn);
+    out.addScaledVector(along, -out.dot(along)).normalize();
+    const elbow = shoulder.clone().addScaledVector(along, half).addScaledVector(out, bend);
+    stretch(ant.arms[i * 2], shoulder, elbow, 0.036);
+    stretch(ant.arms[i * 2 + 1], elbow, hands[i], 0.028);
+    ant.elbows[i].position.copy(elbow);
     ant.hands[i].position.copy(hands[i]);
-    const d = hands[i].clone().sub(elbow).normalize();        // fingers follow the forearm
-    ant.hands[i].rotation.set(Math.asin(d.y) * 0.4, Math.atan2(-d.x, -d.z), 0, 'YXZ');
+    ant.hands[i].quaternion.copy(handQuats[i]).multiply(GRIP_FIX[i]);
   });
 }
 let myColor = Math.floor(Math.random() * COLORS.length);
@@ -556,18 +576,13 @@ mirror.onBeforeRender = (...args) => {
 function makeTorch(shadows) {
   const light = new THREE.SpotLight(0xfff0cc, 0, 14, 0.42, 0.45, 1.2);
   if (shadows) { light.castShadow = true; light.shadow.mapSize.set(512, 512); light.shadow.camera.near = 0.1; light.shadow.bias = -0.002; }
-  const model = new THREE.Group();
-  const tube = mesh(stick, metalMat, V(0, 0.05, -0.02), V(0.025, 0.14, 0.025), model);
-  tube.rotation.x = Math.PI / 2;
-  mesh(ball, shineMat, V(0, 0.05, -0.095), V(0.022, 0.022, 0.008), model);
-  scene.add(light, light.target, model);
-  return { light, model, on: false };
+  scene.add(light, light.target);
+  return { light, on: false };
 }
-function aimTorch(torch, pos, quat) {
-  torch.model.position.copy(pos); torch.model.quaternion.copy(quat);
-  const dir = V(0, -0.35, -1).normalize().applyQuaternion(quat);
-  torch.light.position.copy(pos).addScaledVector(dir, 0.1).add(V(0, 0.05, 0));
-  torch.light.target.position.copy(pos).addScaledVector(dir, 3);
+function aimTorch(torch, headPos, headQuat) {
+  const dir = V(0, 0, -1).applyQuaternion(headQuat);
+  torch.light.position.copy(headPos).add(V(0, 0.13, -0.19).applyQuaternion(headQuat));
+  torch.light.target.position.copy(torch.light.position).addScaledVector(dir, 3);
 }
 const myTorch = makeTorch(true);
 const spareTorches = [0, 1, 2].map(() => makeTorch(false));  // fixed number keeps the frame rate steady
@@ -664,7 +679,7 @@ let canTurn = true, unstuckHeld = 0, noiseLevel = 0, stepCount = 0, stepKind = '
 const hands = [0, 1].map(i => {
   const ray = renderer.xr.getController(i), grip = renderer.xr.getControllerGrip(i);
   rig.add(ray, grip);
-  const hand = { grip, source: null, touching: false, anchor: V(), normal: V(), pos: V(), prev: V(), ready: false, trigger: false };
+  const hand = { ray, grip, source: null, touching: false, anchor: V(), normal: V(), pos: V(), prev: V(), ready: false, trigger: false };
   grip.addEventListener('connected', e => { hand.source = e.data; hand.ready = false; });
   grip.addEventListener('disconnected', () => { hand.source = null; hand.touching = false; });
   return hand;
@@ -810,7 +825,7 @@ function readButtons(dt) {
     const trigger = !!pad.buttons[0]?.pressed;
     if (trigger && !hand.trigger) {
       myTorch.on = !myTorch.on;
-      sound(myTorch.on ? 'torchOn' : 'torchOff', hand.pos);
+      sound(myTorch.on ? 'torchOn' : 'torchOff', getHead());
     }
     hand.trigger = trigger;
     if (pad.buttons[5]?.pressed) unstuck = true;
@@ -834,7 +849,7 @@ function readButtons(dt) {
 
 // ---------- multiplayer (peer to peer; the first player in is the host) ----------
 const MAX_PLAYERS = 6;
-const room = 'anthill-' + (new URLSearchParams(location.search).get('room') || location.pathname)
+const room = 'anthill4-' + (new URLSearchParams(location.search).get('room') || location.pathname)
   .toLowerCase().replace(/[^a-z0-9]/g, '').slice(-40);
 const netLabel = document.getElementById('net');
 let peer = null, isHost = true, hostLink = null, myId = 'me';
@@ -844,7 +859,7 @@ const others = new Map();         // id -> latest state and ant model
 const num = v => Number.isFinite(v) ? v : 0;
 const clean = (a, n) => Array.from({ length: n }, (_, i) => num(a?.[i]));
 const cleanState = s => ({
-  h: clean(s.h, 3), q: clean(s.q, 4), l: clean(s.l, 3), r: clean(s.r, 3), t: clean(s.t, 4),
+  h: clean(s.h, 3), q: clean(s.q, 4), l: clean(s.l, 3), r: clean(s.r, 3), lq: clean(s.lq, 4), rq: clean(s.rq, 4),
   on: !!s.on, c: Math.abs(num(s.c)) | 0, n: Math.min(1, Math.max(0, num(s.n))), steps: num(s.steps),
   kind: Object.hasOwn(SOUNDS, s.kind) ? s.kind : 'dirt'
 });
@@ -862,13 +877,14 @@ function removePlayer(id) {
   const o = others.get(id);
   if (o) { scene.remove(o.ant.root); others.delete(id); }
 }
+const handQuat = hand => hand.ray.getWorldQuaternion(new THREE.Quaternion());
 function myState() {
   const q = camera.getWorldQuaternion(new THREE.Quaternion());
   const [l, r] = bySide();
   return {
     h: getHead().toArray(), q: q.toArray(),
     l: myAnt.hands[0].position.toArray(), r: myAnt.hands[1].position.toArray(),
-    t: r.grip.getWorldQuaternion(new THREE.Quaternion()).toArray(),
+    lq: handQuat(l).toArray(), rq: handQuat(r).toArray(),
     on: myTorch.on, c: myColor, n: noiseLevel, steps: stepCount, kind: stepKind
   };
 }
@@ -1022,9 +1038,9 @@ function updateAnts(dt) {
   getHead();
   const [left, right] = bySide();
   const spots = [left, right].map((h, i) => h.source ? h.pos.clone() : V(i ? 0.25 : -0.25, -0.4, -0.3).add(head));
-  poseAnt(myAnt, head, camera.getWorldQuaternion(new THREE.Quaternion()), spots);
-  const gripQ = right.grip.getWorldQuaternion(new THREE.Quaternion());
-  aimTorch(myTorch, spots[1], gripQ);
+  const headQ = camera.getWorldQuaternion(new THREE.Quaternion());
+  poseAnt(myAnt, head, headQ, spots, [handQuat(left), handQuat(right)]);
+  aimTorch(myTorch, head, headQ);
   myTorch.light.intensity = myTorch.on && scareTime <= 0 ? 22 : 0;
 
   // everyone else, smoothed between network updates
@@ -1032,18 +1048,18 @@ function updateAnts(dt) {
   const k = 1 - Math.exp(-15 * dt);
   others.forEach(o => {
     if (!o.s) return;
-    o.view ||= { h: V(...o.s.h), l: V(...o.s.l), r: V(...o.s.r), q: new THREE.Quaternion(...o.s.q), t: new THREE.Quaternion(...o.s.t) };
+    o.view ||= { h: V(...o.s.h), l: V(...o.s.l), r: V(...o.s.r), q: new THREE.Quaternion(...o.s.q),
+      lq: new THREE.Quaternion(...o.s.lq), rq: new THREE.Quaternion(...o.s.rq) };
     const v = o.view;
     for (const key of ['h', 'l', 'r']) v[key].lerp(V(...o.s[key]), k);
-    v.q.slerp(new THREE.Quaternion(...o.s.q), k); v.t.slerp(new THREE.Quaternion(...o.s.t), k);
-    poseAnt(o.ant, v.h, v.q, [v.l, v.r]);
+    for (const key of ['q', 'lq', 'rq']) v[key].slerp(new THREE.Quaternion(...o.s[key]), k);
+    poseAnt(o.ant, v.h, v.q, [v.l, v.r], [v.lq, v.rq]);
     if (o.s.on) lit.push(v);
   });
   lit.sort((a, b) => a.h.distanceTo(head) - b.h.distanceTo(head));
   spareTorches.forEach((torch, i) => {
-    torch.model.visible = !!lit[i];
     torch.light.intensity = lit[i] ? 16 : 0;
-    if (lit[i]) aimTorch(torch, lit[i].r, lit[i].t);
+    if (lit[i]) aimTorch(torch, lit[i].h, lit[i].q);
   });
 }
 
