@@ -18,7 +18,7 @@
 </head>
 <body>
 <div id="info">
-  <b>Ant Hill · version 12</b> · Press Enter VR. Push off floors and walls with your hands.<br>
+  <b>Ant Hill · version 13</b> · Press Enter VR. Push off floors and walls with your hands.<br>
   Trigger and grip: close hand · A or X: flashlight · Y or ☰: menu · Right stick: turn · Hold B: unstuck (lobby only)<br>
   <span id="net">Connecting…</span>
 </div>
@@ -59,6 +59,8 @@ const isDanger = (x, z) => cellAt(x, z) === 'T';
 const ceilingOf = ch => ch === 'L' ? 7 : ch === 'r' ? 3.5 : 2.8;
 
 const HOLE = { x0: -3.6, x1: 3.6, z0: 6, z1: 10.8 };
+const PIT = { x0: -0.9, x1: 0.9, z0: 22.1, z1: 23.9 };      // game mode hole in the back room
+const FLOOR_PARTS = [[-20, -22, 20, PIT.z0], [-20, PIT.z1, 20, 30], [-20, PIT.z0, PIT.x0, PIT.z1], [PIT.x1, PIT.z0, 20, PIT.z1]];
 const boxes = [];                            // solid axis-aligned boxes
 function addBox(x0, y0, z0, x1, y1, z1, surface) {
   const b = { min: [x0, y0, z0], max: [x1, y1, z1], surface, on: true };
@@ -67,7 +69,7 @@ function addBox(x0, y0, z0, x1, y1, z1, surface) {
 }
 function buildMapBoxes() {
   const h = CELL / 2;
-  addBox(-20, -1, -22, 20, 0, 30, 'dirt');   // floor
+  FLOOR_PARTS.forEach(([x0, z0, x1, z1]) => addBox(x0, -1, z0, x1, 0, z1, 'dirt'));
   MAP.forEach((line, r) => [...line].forEach((ch, c) => {
     const x = cellX(c), z = cellZ(r);
     if (ch === '#') {
@@ -402,8 +404,14 @@ const limb = (parent, mat, a, b, r) => { const m = mesh(stick, mat, null, null, 
 
 // ---------- world ----------
 buildMapBoxes();
-const floor = mesh(new THREE.PlaneGeometry(40, 52), floorMat, V(0, 0, 4));
-floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;
+floorMat.map.repeat.set(1, 1);
+for (const [x0, z0, x1, z1] of FLOOR_PARTS) {
+  const g = new THREE.PlaneGeometry(x1 - x0, z1 - z0);
+  g.rotateX(-Math.PI / 2); g.translate((x0 + x1) / 2, 0, (z0 + z1) / 2);
+  const p = g.attributes.position, uv = g.attributes.uv;
+  for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) * 0.75, -p.getZ(i) * 0.75);
+  mesh(g, floorMat).receiveShadow = true;
+}
 
 { // flat walls and ceilings, merged into one mesh
   const pieces = [];
@@ -477,6 +485,54 @@ mirror.rotation.y = -Math.PI / 2;
 scene.add(mirror);
 for (const [y, z, h, w] of [[3.32, 0, 0.14, 6.2], [0.03, 0, 0.06, 6.2], [1.65, -3.05, 3.4, 0.14], [1.65, 3.05, 3.4, 0.14]])
   mesh(unitBox, rootMat, V(LOBBY.x1 - 0.05, y, cellZ(11) + z), V(0.1, h, w));
+
+// ---------- game mode hole ----------
+const pitX = (PIT.x0 + PIT.x1) / 2, pitZ = (PIT.z0 + PIT.z1) / 2;
+mesh(unitBox, new THREE.MeshBasicMaterial({ color: 0x060209, side: THREE.BackSide, fog: false }),
+  V(pitX, -1.5, pitZ), V(PIT.x1 - PIT.x0, 3, PIT.z1 - PIT.z0));
+const rimMat = new THREE.MeshBasicMaterial({ color: 0x9a3cff });
+for (const s of [-1, 1]) {
+  mesh(unitBox, rimMat, V(pitX, 0.01, pitZ + s * 0.93), V(1.92, 0.02, 0.06));
+  mesh(unitBox, rimMat, V(pitX + s * 0.93, 0.01, pitZ), V(0.06, 0.02, 1.8));
+}
+const pitLight = new THREE.PointLight(0x9a3cff, 3, 4, 1.5);
+pitLight.position.set(pitX, 0.3, pitZ); scene.add(pitLight);
+function board(lines, width) {
+  const tex = canvasTex(768, 256, g => {
+    g.fillStyle = '#1b0f0a'; g.fillRect(0, 0, 768, 256);
+    g.strokeStyle = '#9a3cff'; g.lineWidth = 12; g.strokeRect(10, 10, 748, 236);
+    g.fillStyle = '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    lines.forEach((line, i) => {
+      g.font = `bold ${i ? 40 : 76}px sans-serif`;
+      g.fillText(line, 384, lines.length > 1 ? 100 + i * 90 : 128);
+    });
+  });
+  return mesh(new THREE.PlaneGeometry(width, width / 3), new THREE.MeshBasicMaterial({ map: tex, fog: false }));
+}
+const modeSign = board(['Be The Monster'], 2.4);
+modeSign.position.set(pitX, 1.5, cellZ(18) + 1.18);
+modeSign.rotation.y = Math.PI;
+const soon = board(['Be The Monster', 'This mode is coming soon!'], 0.9);
+soon.visible = false;
+soon.material.depthTest = false; soon.renderOrder = 8;
+let soonTime = 0;
+// jumping in takes you to the mode. The mode is not built yet, so you are sent back.
+function enterMode() {
+  placeHead(pitX, 1.0, PIT.z0 - 1.6);
+  sound('door');
+  soonTime = 3.5;
+}
+function updatePit(dt) {
+  getHead();
+  if (head.y < -0.9 && Math.abs(head.x - pitX) < 1.2 && Math.abs(head.z - pitZ) < 1.2) enterMode();
+  soonTime -= dt;
+  soon.visible = soonTime > 0;
+  if (soon.visible) {
+    const f = camera.getWorldDirection(V());
+    soon.position.copy(getHead()).addScaledVector(f, 0.9);
+    soon.lookAt(head);
+  }
+}
 
 // ---------- hazard door ----------
 const doorway = { open: 0, wanted: false, timer: 0 };
@@ -1221,7 +1277,7 @@ function readButtons(dt) {
 
 // ---------- multiplayer (peer to peer; the first player in is the host) ----------
 const MAX_PLAYERS = 6;
-const room = 'anthill12-' + (new URLSearchParams(location.search).get('room') || location.pathname)
+const room = 'anthill13-' + (new URLSearchParams(location.search).get('room') || location.pathname)
   .toLowerCase().replace(/[^a-z0-9]/g, '').slice(-40);
 const netLabel = document.getElementById('net');
 let peer = null, isHost = true, hostLink = null, myId = 'me';
@@ -1471,6 +1527,7 @@ renderer.setAnimationLoop(() => {
     noiseLevel *= Math.exp(-1.5 * dt);
     updateMenu();
     updateShop();
+    updatePit(dt);
     updateMusic(!isDanger(head.x, head.z));
     updateDoor(dt, time);
     updateAmbience(dt);
