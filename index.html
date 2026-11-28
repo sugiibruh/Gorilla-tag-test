@@ -18,8 +18,8 @@
 </head>
 <body>
 <div id="info">
-  <b>Ant Hill · version 4</b> · Press Enter VR. Push off floors and walls with your hands.<br>
-  Trigger: flashlight · Right stick: turn · Hold B or Y: unstuck (lobby only)<br>
+  <b>Ant Hill · version 5</b> · Press Enter VR. Push off floors and walls with your hands.<br>
+  Trigger and grip: close hand · A or X: flashlight · Y or ☰: menu · Right stick: turn · Hold B: unstuck (lobby only)<br>
   <span id="net">Connecting…</span>
 </div>
 
@@ -54,6 +54,7 @@ const cellAt = (x, z) => (MAP[rowOf(z)] || '')[colOf(x)] || '#';
 const isDanger = (x, z) => cellAt(x, z) === 'T';
 const ceilingOf = ch => ch === 'L' ? 7 : 2.8;
 
+const HOLE = { x0: -3.6, x1: 3.6, z0: 6, z1: 10.8 };
 const boxes = [];                            // solid axis-aligned boxes
 function addBox(x0, y0, z0, x1, y1, z1, surface) {
   const b = { min: [x0, y0, z0], max: [x1, y1, z1], surface, on: true };
@@ -68,6 +69,8 @@ function buildMapBoxes() {
     if (ch === '#') {
       const nearOpen = [-1, 0, 1].some(i => [-1, 0, 1].some(j => ((MAP[r + i] || '')[c + j] || '#') !== '#'));
       if (nearOpen) addBox(x - h, 0, z - h, x + h, 7.6, z + h, 'dirt').wall = true;
+    } else if (ch === 'L' && c >= 6 && c <= 8 && (r === 11 || r === 12)) {
+      addBox(x - h, 7.6, z - h, x + h, 8, z + h, 'dirt');          // unseen lid over the sky hole
     } else {
       addBox(x - h, ceilingOf(ch), z - h, x + h, 7.6, z + h, 'dirt').ceiling = true;
     }
@@ -203,9 +206,11 @@ function stepMonster(m, players, dt, onCatch) {
 import * as THREE from 'three';
 import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { Reflector } from 'three/addons/objects/Reflector.js';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // ---------- tuning ----------
-const GRAVITY = 9.8, ARM_LENGTH = 1.25, JUMP_BOOST = 1.15, HOP = 1.8, MAX_SPEED = 7;
+const GRAVITY = 9.8, ARM_LENGTH = 1.25, JUMP_BOOST = 1.2, HOP = 2.6, BOUNCE_AT = 0.9, MAX_SPEED = 7;
 const WALL_SLIDE = 1.6, LET_GO = 0.004, HAND_R = 0.06, BODY_R = 0.24;
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -249,6 +254,26 @@ function initAudio() {
   const f = ac.createBiquadFilter(); f.frequency.value = 120;
   const g = ac.createGain(); g.gain.value = 0.25;
   hum.connect(f); f.connect(g); g.connect(master); hum.start();
+}
+// soft looping tune that fades out when you leave the safe zone
+let musicBus, nextBeat = 0, beat = 0;
+const CHORDS = [[220, 261.6, 329.6], [174.6, 220, 261.6], [261.6, 329.6, 392], [196, 246.9, 293.7]];
+const MELODY = [0, 2, 1, 2, 0, 1, 2, 1];
+function updateMusic(inLobby) {
+  if (!ac || ac.state !== 'running') return;
+  if (!musicBus) { musicBus = ac.createGain(); musicBus.gain.value = 0; musicBus.connect(master); }
+  musicBus.gain.setTargetAtTime(inLobby ? 0.5 : 0, ac.currentTime, 0.6);
+  if (nextBeat < ac.currentTime) nextBeat = ac.currentTime + 0.05;
+  while (nextBeat < ac.currentTime + 0.3) {
+    const chord = CHORDS[Math.floor(beat / 8) % CHORDS.length];
+    const delay = nextBeat - ac.currentTime;
+    if (beat % 8 === 0) {
+      chord.forEach(f => tone(musicBus, delay, 3.6, f / 2, 0.09, 'triangle'));
+      tone(musicBus, delay, 3.6, chord[0] / 4, 0.16);
+    }
+    tone(musicBus, delay, 0.5, chord[MELODY[beat % 8]] * 2, 0.07);
+    nextBeat += 0.45; beat++;
+  }
 }
 function output(pos) {
   const g = ac.createGain();
@@ -345,8 +370,8 @@ const metalMat = lambert(0x5d6368);
 const leafMat = lambert(0x4f6b35);
 
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
-const ball = new THREE.SphereGeometry(1, 16, 12);
-const stick = new THREE.CylinderGeometry(1, 1, 1, 7);
+const ball = new THREE.SphereGeometry(1, 28, 20);
+const stick = new THREE.CylinderGeometry(1, 1, 1, 14);
 function mesh(geo, mat, pos, scale, parent = scene) {
   const m = new THREE.Mesh(geo, mat);
   if (pos) m.position.copy(pos);
@@ -367,7 +392,9 @@ buildMapBoxes();
 const floor = mesh(new THREE.PlaneGeometry(40, 42), floorMat, V(0, 0, -1));
 floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;
 
-{ // walls and ceilings, drawn in one batch
+// the same position always gets the same bump, so neighbouring pieces stay joined
+const bump = (x, y, z) => (Math.sin(x * 2.3 + z * 1.7 + y * 0.9) + Math.sin(y * 3.1 - x * 1.3) + Math.sin(z * 2.7 + y * 2.1)) / 3;
+{ // lumpy walls and ceilings, merged into one mesh
   const pieces = [];
   for (const b of boxes) {
     if (!b.wall && !b.ceiling) continue;
@@ -375,21 +402,35 @@ floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;
     const n = Math.ceil((y1 - y0) / 2.6);
     for (let i = 0; i < n; i++) {
       const h = (y1 - y0) / n;
-      pieces.push([V((x0 + x1) / 2, y0 + h * (i + 0.5), (z0 + z1) / 2), V(x1 - x0, h, z1 - z0)]);
+      const g = new THREE.BoxGeometry(x1 - x0 + 0.08, h + 0.08, z1 - z0 + 0.08, 5, 5, 5);
+      g.translate((x0 + x1) / 2, y0 + h * (i + 0.5), (z0 + z1) / 2);
+      const p = g.attributes.position;
+      for (let v = 0; v < p.count; v++) {
+        const x = p.getX(v), y = p.getY(v), z = p.getZ(v);
+        p.setXYZ(v, x + bump(x, y, z) * 0.11, y + bump(y, z, x) * 0.09, z + bump(z, x, y) * 0.11);
+      }
+      g.computeVertexNormals();
+      const uv = g.attributes.uv, nm = g.attributes.normal, colors = [];
+      for (let v = 0; v < p.count; v++) {
+        const x = p.getX(v), y = p.getY(v), z = p.getZ(v);
+        const ax = Math.abs(nm.getX(v)), ay = Math.abs(nm.getY(v)), az = Math.abs(nm.getZ(v));
+        if (ax > ay && ax > az) uv.setXY(v, z / 2.4, y / 2.4);
+        else if (ay > az) uv.setXY(v, x / 2.4, z / 2.4);
+        else uv.setXY(v, x / 2.4, y / 2.4);
+        const c = 0.93 + bump(x * 0.5, y * 0.5, z * 0.5) * 0.18;
+        colors.push(c, c, c);
+      }
+      g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      pieces.push(g);
     }
   }
-  const walls = new THREE.InstancedMesh(unitBox, dirtMat, pieces.length);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), c = new THREE.Color();
-  pieces.forEach(([p, s], i) => {
-    walls.setMatrixAt(i, m.compose(p, q, s));
-    walls.setColorAt(i, c.setScalar(rand(0.75, 1.1)));
-  });
+  const wallMat = dirtMat.clone(); wallMat.vertexColors = true;
+  const walls = mesh(mergeGeometries(pieces), wallMat);
   walls.castShadow = walls.receiveShadow = true;
-  scene.add(walls);
 }
 
 function solid(x, y, z, sx, sy, sz, mat, surface) { // visible, climbable box
-  const m = mesh(unitBox, mat, V(x, y, z), V(sx, sy, sz));
+  const m = mesh(new RoundedBoxGeometry(sx, sy, sz, 4, Math.min(sx, sy, sz) * 0.3), mat, V(x, y, z));
   m.castShadow = m.receiveShadow = true;
   addBox(x - sx / 2, y - sy / 2, z - sz / 2, x + sx / 2, y + sy / 2, z + sz / 2, surface);
 }
@@ -403,7 +444,14 @@ solid(5.5, 0.3, 12.5, 1.8, 0.6, 1.8, rockMat, 'rock');
 solid(0, 3.6, 9, 12, 0.3, 0.3, rootMat, 'root');
 solid(-2, 4.6, 12, 0.3, 0.3, 7, rootMat, 'root');
 
-const pebble = new THREE.DodecahedronGeometry(1);
+const pebble = new THREE.SphereGeometry(1, 18, 12);
+{ const p = pebble.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const v = V().fromBufferAttribute(p, i);
+    v.multiplyScalar(1 + bump(v.x * 1.4, v.y * 1.4, v.z * 1.4) * 0.28);
+    p.setXYZ(i, v.x, v.y, v.z);
+  }
+  pebble.computeVertexNormals(); }
 const capGeo = new THREE.SphereGeometry(1, 10, 6, 0, Math.PI * 2, 0, Math.PI / 2);
 const glowCap = new THREE.MeshLambertMaterial({ color: 0x7fd8b0, emissive: 0x1f6b4e });
 MAP.forEach((line, r) => [...line].forEach((ch, c) => {
@@ -440,6 +488,31 @@ function lamp(x, y, z, color, power, range) {
 lamp(-4, 4.5, 6, 0xffa95c, 14, 14);
 lamp(4, 4.5, 11, 0xffa95c, 14, 14);
 lamp(cellX(1), 2.2, cellZ(12), 0x66ffbb, 4, 9);
+
+// ---------- sunny sky seen through the hole ----------
+const sky = mesh(new THREE.SphereGeometry(55, 32, 20), new THREE.MeshBasicMaterial({ side: THREE.BackSide, fog: false,
+  map: canvasTex(1024, 512, g => {
+    const blue = g.createLinearGradient(0, 0, 0, 300);
+    blue.addColorStop(0, '#2f7fe0'); blue.addColorStop(1, '#cfe9ff');
+    g.fillStyle = blue; g.fillRect(0, 0, 1024, 512);
+    for (let i = 0; i < 260; i++) {                    // soft clouds
+      const x = (i % 20) * 53 + rand(-30, 30), y = rand(60, 230);
+      const puff = g.createRadialGradient(x, y, 0, x, y, rand(14, 34));
+      puff.addColorStop(0, 'rgba(255,255,255,0.35)'); puff.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = puff; g.fillRect(x - 40, y - 40, 80, 80);
+    }
+  }) }));
+const sunBall = mesh(ball, new THREE.MeshBasicMaterial({ color: 0xfff6c8, fog: false }), V(6, 40, 20), V(2.2, 2.2, 2.2));
+const sunLight = new THREE.PointLight(0xfff0d0, 45, 18, 1.4);
+sunLight.position.set(0, 6.6, 8.4); scene.add(sunLight);
+mesh(new THREE.CylinderGeometry(2.3, 3.2, 7.4, 32, 1, true), new THREE.MeshBasicMaterial({ color: 0xfff2c0,
+  transparent: true, opacity: 0.05, depthWrite: false, side: THREE.DoubleSide, fog: false }), V(0, 3.8, 8.4));
+for (let i = 0; i < 28; i++) {                         // rough rim and hanging roots
+  const a = i / 28 * Math.PI * 2;
+  const x = Math.max(-1, Math.min(1, Math.cos(a) * 1.35)) * 3.6, z = 8.4 + Math.max(-1, Math.min(1, Math.sin(a) * 1.35)) * 2.4;
+  mesh(pebble, dirtMat, V(x, 7.05, z), V(rand(0.4, 0.75), rand(0.25, 0.45), rand(0.4, 0.75)));
+  if (i % 3 === 0) limb(scene, rootMat, V(x, 7, z), V(x * 0.9, rand(5.4, 6.4), z + rand(-0.3, 0.3)), 0.03);
+}
 
 // ---------- mirror (east wall of the lobby) ----------
 const mirror = new Reflector(new THREE.PlaneGeometry(6, 3.2), { textureWidth: 768, textureHeight: 512, color: 0x999999 });
@@ -495,7 +568,28 @@ const buttons = [[1.75, 1.2], [1.75, -1.2]].map(([x, wallZ]) => {
 // ---------- ant characters ----------
 const eyeMat = new THREE.MeshBasicMaterial({ color: 0x050505 });
 const shineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-const COLORS = [0x8a2f18, 0x2c2c33, 0xa5651e, 0x5c1f3d, 0x23452f, 0x2a3c66];
+const COLORS = [0x8a2f18, 0x2c2c33, 0xa5651e, 0x5c1f3d, 0x23452f, 0x2a3c66, 0xc9b27c, 0x7a3fa0];
+const torso = new THREE.LatheGeometry(
+  [[0.001, -0.54], [0.09, -0.52], [0.14, -0.46], [0.125, -0.39], [0.12, -0.36], [0.17, -0.31],
+   [0.205, -0.25], [0.19, -0.19], [0.12, -0.14], [0.001, -0.12]].map(p => new THREE.Vector2(...p)), 32);
+function nameTag() {
+  const canvas = document.createElement('canvas'); canvas.width = 256; canvas.height = 64;
+  const map = new THREE.CanvasTexture(canvas);
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, transparent: true }));
+  sprite.scale.set(0.5, 0.125, 1);
+  let shown = null;
+  sprite.userData.set = name => {
+    if (name === shown) return;
+    shown = name;
+    const g = canvas.getContext('2d');
+    g.clearRect(0, 0, 256, 64);
+    g.font = 'bold 36px sans-serif'; g.textAlign = 'center';
+    g.lineWidth = 6; g.strokeStyle = '#000'; g.strokeText(name, 128, 44);
+    g.fillStyle = '#fff'; g.fillText(name, 128, 44);
+    map.needsUpdate = true;
+  };
+  return sprite;
+}
 function makeAnt(colorIndex) {
   const shell = lambert(COLORS[colorIndex % COLORS.length]);
   const dark = lambert(0x24100a);
@@ -509,30 +603,52 @@ function makeAnt(colorIndex) {
     limb(head, dark, V(s * 0.04, -0.07, -0.13), V(s * 0.012, -0.1, -0.2), 0.015); // jaws
     limb(head, dark, V(s * 0.05, 0.11, -0.07), V(s * 0.14, 0.26, -0.14), 0.01);   // antennae
     limb(head, dark, V(s * 0.14, 0.26, -0.14), V(s * 0.19, 0.24, -0.27), 0.009);
+    blob(head, dark, V(s * 0.14, 0.26, -0.14), V(0.01, 0.01, 0.01));
     blob(head, dark, V(s * 0.19, 0.24, -0.27), V(0.02, 0.02, 0.02));
-    blob(body, shell, V(s * 0.17, -0.23, 0.06), V(0.09, 0.09, 0.09));             // shoulders
+    blob(body, shell, V(s * 0.16, -0.23, 0.06), V(0.095, 0.09, 0.09));            // shoulders
   }
   limb(head, metalMat, V(0, 0.11, -0.08), V(0, 0.13, -0.17), 0.035);              // headlamp
   blob(head, shineMat, V(0, 0.13, -0.17), V(0.03, 0.03, 0.008));
-  blob(body, shell, V(0, -0.25, 0.07), V(0.2, 0.15, 0.15));                       // broad chest
-  blob(body, dark, V(0, -0.37, 0.08), V(0.11, 0.07, 0.09));                       // pinched waist
-  blob(body, shell, V(0, -0.45, 0.09), V(0.14, 0.11, 0.13));                      // rounded bottom
-  const arms = [0, 1, 2, 3].map(() => mesh(stick, dark, null, null, root));
-  const elbows = [0, 1].map(() => blob(root, dark, V(), V(0.034, 0.034, 0.034)));
+  const chest = mesh(torso, shell, V(0, 0, 0.08), V(1, 1, 0.75), body); chest.castShadow = true;
+  const arms = [0, 1, 2, 3].map(() => mesh(stick, shell, null, null, root));
+  const elbows = [0, 1].map(() => blob(root, shell, V(), V(0.036, 0.036, 0.036)));
+  const wrists = [0, 1].map(() => blob(root, shell, V(), V(0.032, 0.032, 0.032)));
   const hands = [-1, 1].map(side => {
     const hand = new THREE.Group(); root.add(hand);
-    blob(hand, shell, V(0, 0, 0.01), V(0.045, 0.024, 0.05));                      // palm
-    const finger = (a, b, c, d) => {
-      limb(hand, shell, a, b, 0.014); blob(hand, shell, b, V(0.016, 0.016, 0.016));
-      limb(hand, shell, b, c, 0.011); limb(hand, dark, c, d, 0.006);              // claw tip
+    blob(hand, shell, V(0, 0, 0.008), V(0.047, 0.027, 0.053));                    // palm
+    const joint = (parent, at, to, radius, mat = shell) => {
+      const g = new THREE.Group(); g.position.copy(at); parent.add(g);
+      limb(g, mat, V(), to, radius); blob(g, mat, V(), V(radius, radius, radius));
+      blob(g, mat, to, V(radius, radius, radius));
+      return g;
     };
-    for (const x of [-0.03, 0, 0.03])
-      finger(V(x * 0.8, 0, -0.025), V(x * 1.4, 0.012, -0.07), V(x * 1.6, -0.008, -0.105), V(x * 1.65, -0.03, -0.118));
-    finger(V(-side * 0.03, 0, 0.02), V(-side * 0.07, 0.002, -0.005), V(-side * 0.083, -0.012, -0.035), V(-side * 0.082, -0.028, -0.048));
+    const finger = (at, a, b) => {
+      const base = joint(hand, at, a, 0.014);
+      const tip = joint(base, a, b, 0.011);
+      limb(tip, dark, b, b.clone().add(V(0, -0.018, -0.012)), 0.005);             // claw
+      return [base, tip];
+    };
+    // index finger sits next to the thumb
+    const fingers = [-side * 0.03, 0, side * 0.03].map(x =>
+      finger(V(x * 0.9, 0, -0.028), V(x * 0.5, 0.01, -0.042), V(x * 0.2, -0.012, -0.036)));
+    const thumb = finger(V(-side * 0.034, -0.004, 0.018), V(-side * 0.035, 0, -0.024), V(-side * 0.008, -0.01, -0.032));
+    hand.userData = { fingers, thumb, side };
     return hand;
   });
-  return { root, head, body, arms, elbows, hands, yaw: 0 };
+  const tag = nameTag(); root.add(tag);
+  return { root, head, body, arms, elbows, wrists, hands, tag, shell, yaw: 0 };
 }
+// trigger curls the index finger, grip curls the other two, either one folds the thumb
+function curlHand(hand, trigger, grip) {
+  const { fingers, thumb, side } = hand.userData;
+  fingers.forEach(([base, tip], i) => {
+    const c = i === 0 ? trigger : grip;
+    base.rotation.x = -c * 1.4; tip.rotation.x = -c * 1.6;
+  });
+  const t = Math.max(trigger, grip);
+  thumb[0].rotation.set(-t * 0.6, -side * t * 0.7, 0); thumb[1].rotation.y = -side * t * 0.7;
+}
+
 // Controller angle to hand angle: palms face each other when you hold them naturally
 const GRIP_FIX = [Math.PI / 2, -Math.PI / 2].map(a => new THREE.Quaternion().setFromAxisAngle(V(0, 0, 1), a));
 const UPPER = 0.32;                                  // length of each half of an arm
@@ -558,13 +674,20 @@ function poseAnt(ant, headPos, headQuat, hands, handQuats) {
     stretch(ant.arms[i * 2], shoulder, elbow, 0.036);
     stretch(ant.arms[i * 2 + 1], elbow, hands[i], 0.028);
     ant.elbows[i].position.copy(elbow);
+    ant.wrists[i].position.copy(hands[i]);
     ant.hands[i].position.copy(hands[i]);
     ant.hands[i].quaternion.copy(handQuats[i]).multiply(GRIP_FIX[i]);
   });
 }
-let myColor = Math.floor(Math.random() * COLORS.length);
+const cleanName = n => String(n ?? '').toUpperCase().replace(/[^A-Z0-9 ]/g, '').slice(0, 12);
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem('anthill-me')) || {}; } catch {}
+let myColor = Number.isInteger(saved.color) ? Math.abs(saved.color) % COLORS.length : Math.floor(Math.random() * COLORS.length);
+let myName = cleanName(saved.name) || 'ANT' + Math.floor(rand(100, 999));
+const saveMe = () => { try { localStorage.setItem('anthill-me', JSON.stringify({ color: myColor, name: myName })); } catch {} };
 const myAnt = makeAnt(myColor);
 myAnt.head.visible = false;                         // hidden from you, shown in the mirror
+myAnt.tag.visible = false;
 const drawMirror = mirror.onBeforeRender;
 mirror.onBeforeRender = (...args) => {
   myAnt.head.visible = true;
@@ -670,16 +793,89 @@ function updateScare(dt, time) {
   scareScene.background = new THREE.Color().setRGB(Math.sin(time * 45) > 0.4 ? 0.45 : 0, 0, 0);
 }
 
+// ---------- menu: point with a controller and pull the trigger ----------
+const menuCanvas = document.createElement('canvas'); menuCanvas.width = 640; menuCanvas.height = 560;
+const menuTex = new THREE.CanvasTexture(menuCanvas);
+menuTex.colorSpace = THREE.SRGBColorSpace;
+const menu = mesh(new THREE.PlaneGeometry(0.64, 0.56), new THREE.MeshBasicMaterial({ map: menuTex, fog: false, depthTest: false, transparent: true }));
+menu.visible = false; menu.renderOrder = 10;
+const pointer = mesh(ball, new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false, transparent: true }), V(), V(0.007, 0.007, 0.007));
+pointer.visible = false; pointer.renderOrder = 11;
+const beams = [0, 1].map(() => mesh(stick, new THREE.MeshBasicMaterial({ color: 0x9fe8ff })));
+beams.forEach(b => b.visible = false);
+let menuKeys = [];
+function drawMenu() {
+  const g = menuCanvas.getContext('2d');
+  menuKeys = [];
+  g.fillStyle = '#20140d'; g.fillRect(0, 0, 640, 560);
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  const text = (t, x, y, size) => { g.fillStyle = '#fff'; g.font = `bold ${size}px sans-serif`; g.fillText(t, x, y); };
+  const key = (label, x, y, w, h, action, color = '#4b3424') => {
+    g.fillStyle = color; g.fillRect(x, y, w, h);
+    if (label) text(label, x + w / 2, y + h / 2, 28);
+    menuKeys.push({ x, y, w, h, action });
+  };
+  text('NAME: ' + myName + '_', 320, 40, 36);
+  [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'].forEach((c, i) =>
+    key(c, 14 + (i % 9) * 69, 80 + Math.floor(i / 9) * 64, 60, 56, () => myName = cleanName(myName + c)));
+  key('SPACE', 14, 340, 200, 52, () => myName = cleanName(myName + ' '));
+  key('DELETE', 224, 340, 200, 52, () => myName = myName.slice(0, -1));
+  key('CLOSE', 434, 340, 192, 52, () => toggleMenu(), '#7a2418');
+  text('COLOR', 320, 424, 30);
+  COLORS.forEach((c, i) => {
+    const x = 18 + i * 77;
+    if (i === myColor) { g.fillStyle = '#fff'; g.fillRect(x - 5, 447, 75, 75); }
+    key('', x, 452, 65, 65, () => { myColor = i; myAnt.shell.color.setHex(c); }, '#' + c.toString(16).padStart(6, '0'));
+  });
+  menuTex.needsUpdate = true;
+}
+function toggleMenu() {
+  menu.visible = !menu.visible;
+  if (!menu.visible) { myName = myName.trim() || 'ANT'; saveMe(); return; }
+  getHead();
+  const f = camera.getWorldDirection(V()); f.y = 0; f.normalize();
+  menu.position.copy(head).addScaledVector(f, 0.75); menu.position.y -= 0.08;
+  menu.lookAt(head.x, menu.position.y, head.z);
+  drawMenu();
+}
+const raycaster = new THREE.Raycaster();
+function updateMenu() {
+  pointer.visible = false;
+  if (menu.visible && menu.position.distanceTo(getHead()) > 1.8) toggleMenu();
+  hands.forEach((hand, i) => {
+    beams[i].visible = false;
+    if (!menu.visible || !hand.source) return;
+    const dir = V(0, 0, -1).applyQuaternion(handQuat(hand));
+    raycaster.set(hand.pos, dir);
+    menu.updateMatrixWorld();
+    const hit = raycaster.intersectObject(menu)[0];
+    beams[i].visible = true;
+    stretch(beams[i], hand.pos, hit ? hit.point : hand.pos.clone().addScaledVector(dir, 0.5), 0.002);
+    const pressed = !!hand.source.gamepad?.buttons[0]?.pressed;
+    if (hit) {
+      pointer.visible = true; pointer.position.copy(hit.point);
+      const x = hit.uv.x * 640, y = (1 - hit.uv.y) * 560;
+      const k = menuKeys.find(k => x >= k.x && x <= k.x + k.w && y >= k.y && y <= k.y + k.h);
+      if (k && pressed && !hand.clicked) {
+        sound('torchOn', hit.point, 0.5);
+        k.action();
+        if (menu.visible) drawMenu();
+      }
+    }
+    hand.clicked = pressed;
+  });
+}
+
 // ---------- player movement ----------
 const velocity = V();
 const history = [];
 const head = V();
-let canTurn = true, unstuckHeld = 0, noiseLevel = 0, stepCount = 0, stepKind = 'dirt', scrapeWait = 0;
+let bounceWait = 0, canTurn = true, unstuckHeld = 0, noiseLevel = 0, stepCount = 0, stepKind = 'dirt', scrapeWait = 0;
 
 const hands = [0, 1].map(i => {
   const ray = renderer.xr.getController(i), grip = renderer.xr.getControllerGrip(i);
   rig.add(ray, grip);
-  const hand = { ray, grip, source: null, touching: false, anchor: V(), normal: V(), pos: V(), prev: V(), ready: false, trigger: false };
+  const hand = { ray, grip, source: null, touching: false, anchor: V(), normal: V(), pos: V(), prev: V(), ready: false, light: false, menuKey: false, clicked: false, curl: [0, 0] };
   grip.addEventListener('connected', e => { hand.source = e.data; hand.ready = false; });
   grip.addEventListener('disconnected', () => { hand.source = null; hand.touching = false; });
   return hand;
@@ -735,7 +931,16 @@ function impact(hand, surface, speed) {
   hand.source?.gamepad?.hapticActuators?.[0]?.pulse(Math.min(1, speed / 5), 30);
 }
 
+function launch() {
+  velocity.set(0, 0, 0);
+  history.forEach(v => velocity.add(v));
+  velocity.multiplyScalar(JUMP_BOOST / history.length);
+  if (velocity.length() > 0.8) velocity.y = Math.max(velocity.y, 0) + HOP;
+  velocity.clampLength(0, MAX_SPEED);
+  history.length = 0;
+}
 function move(dt) {
+  bounceWait -= dt;
   const before = rig.position.clone();
   const wasTouching = hands.some(h => h.touching);
   if (!wasTouching) {
@@ -777,7 +982,7 @@ function move(dt) {
         const point = V(...hit.p), normal = V(...hit.n);
         hand.pos.copy(point);
         // grab only if you are still pressing into the surface
-        if (target.clone().sub(point).dot(normal) <= LET_GO) {
+        if (bounceWait <= 0 && target.clone().sub(point).dot(normal) <= LET_GO) {
           hand.touching = true;
           hand.anchor.copy(point); hand.normal.copy(normal);
           if (speed > 0.6) impact(hand, hit.surface, speed);
@@ -805,13 +1010,16 @@ function move(dt) {
       sound('scrape', head, 1); scrapeWait = 0.35; noiseLevel = Math.max(noiseLevel, 0.15);
       stepKind = 'scrape'; stepCount++;
     }
+    // a quick push against the floor springs you off straight away
+    const recent = history.slice(-3);
+    const lift = recent.reduce((sum, v) => sum + v.y, 0) / recent.length;
+    if (lift > BOUNCE_AT && hands.some(h => h.touching && h.normal.y > 0.5)) {
+      launch();
+      hands.forEach(h => h.touching = false);
+      bounceWait = 0.22;
+    }
   } else if (wasTouching && history.length) {
-    velocity.set(0, 0, 0);
-    history.forEach(v => velocity.add(v));
-    velocity.multiplyScalar(JUMP_BOOST / history.length);
-    if (velocity.length() > 0.8) velocity.y = Math.max(velocity.y, 0) + HOP;
-    velocity.clampLength(0, MAX_SPEED);
-    history.length = 0;
+    launch();
   }
   getHead();
   if (head.y < -3) goHome();
@@ -822,13 +1030,18 @@ function readButtons(dt) {
   for (const hand of hands) {
     const pad = hand.source?.gamepad;
     if (!pad) continue;
-    const trigger = !!pad.buttons[0]?.pressed;
-    if (trigger && !hand.trigger) {
+    const left = hand.source.handedness === 'left';
+    hand.curl = [pad.buttons[0]?.value || 0, pad.buttons[1]?.value || 0];
+    const light = !!pad.buttons[4]?.pressed;                       // A or X
+    if (light && !hand.light) {
       myTorch.on = !myTorch.on;
       sound(myTorch.on ? 'torchOn' : 'torchOff', getHead());
     }
-    hand.trigger = trigger;
-    if (pad.buttons[5]?.pressed) unstuck = true;
+    hand.light = light;
+    // Y, or the three-line button if the browser passes it to games
+    const menuKey = left && !!(pad.buttons[5]?.pressed || pad.buttons[12]?.pressed);
+    if (left) { if (menuKey && !hand.menuKey) toggleMenu(); hand.menuKey = menuKey; }
+    if (!left && pad.buttons[5]?.pressed) unstuck = true;
     if (hand.source.handedness !== 'right') continue;
     const x = pad.axes[2] || 0;
     if (Math.abs(x) < 0.3) canTurn = true;
@@ -849,7 +1062,7 @@ function readButtons(dt) {
 
 // ---------- multiplayer (peer to peer; the first player in is the host) ----------
 const MAX_PLAYERS = 6;
-const room = 'anthill4-' + (new URLSearchParams(location.search).get('room') || location.pathname)
+const room = 'anthill5-' + (new URLSearchParams(location.search).get('room') || location.pathname)
   .toLowerCase().replace(/[^a-z0-9]/g, '').slice(-40);
 const netLabel = document.getElementById('net');
 let peer = null, isHost = true, hostLink = null, myId = 'me';
@@ -860,7 +1073,7 @@ const num = v => Number.isFinite(v) ? v : 0;
 const clean = (a, n) => Array.from({ length: n }, (_, i) => num(a?.[i]));
 const cleanState = s => ({
   h: clean(s.h, 3), q: clean(s.q, 4), l: clean(s.l, 3), r: clean(s.r, 3), lq: clean(s.lq, 4), rq: clean(s.rq, 4),
-  on: !!s.on, c: Math.abs(num(s.c)) | 0, n: Math.min(1, Math.max(0, num(s.n))), steps: num(s.steps),
+  on: !!s.on, c: Math.abs(num(s.c)) | 0, name: cleanName(s.name), g: clean(s.g, 4), n: Math.min(1, Math.max(0, num(s.n))), steps: num(s.steps),
   kind: Object.hasOwn(SOUNDS, s.kind) ? s.kind : 'dirt'
 });
 
@@ -885,7 +1098,8 @@ function myState() {
     h: getHead().toArray(), q: q.toArray(),
     l: myAnt.hands[0].position.toArray(), r: myAnt.hands[1].position.toArray(),
     lq: handQuat(l).toArray(), rq: handQuat(r).toArray(),
-    on: myTorch.on, c: myColor, n: noiseLevel, steps: stepCount, kind: stepKind
+    on: myTorch.on, c: myColor, name: myName,
+    g: [...l.curl, ...r.curl], n: noiseLevel, steps: stepCount, kind: stepKind
   };
 }
 
@@ -1041,6 +1255,7 @@ function updateAnts(dt) {
   const headQ = camera.getWorldQuaternion(new THREE.Quaternion());
   poseAnt(myAnt, head, headQ, spots, [handQuat(left), handQuat(right)]);
   aimTorch(myTorch, head, headQ);
+  [left, right].forEach((h, i) => curlHand(myAnt.hands[i], ...h.curl));
   myTorch.light.intensity = myTorch.on && scareTime <= 0 ? 22 : 0;
 
   // everyone else, smoothed between network updates
@@ -1054,6 +1269,10 @@ function updateAnts(dt) {
     for (const key of ['h', 'l', 'r']) v[key].lerp(V(...o.s[key]), k);
     for (const key of ['q', 'lq', 'rq']) v[key].slerp(new THREE.Quaternion(...o.s[key]), k);
     poseAnt(o.ant, v.h, v.q, [v.l, v.r], [v.lq, v.rq]);
+    o.ant.shell.color.setHex(COLORS[o.s.c % COLORS.length]);
+    o.ant.hands.forEach((hand, i) => curlHand(hand, o.s.g[i * 2], o.s.g[i * 2 + 1]));
+    o.ant.tag.userData.set(o.s.name);
+    o.ant.tag.position.copy(v.h).y += 0.4;
     if (o.s.on) lit.push(v);
   });
   lit.sort((a, b) => a.h.distanceTo(head) - b.h.distanceTo(head));
@@ -1084,6 +1303,8 @@ renderer.setAnimationLoop(() => {
     if (scareTime > 0) myImmune = 3;
     else { readButtons(dt); move(dt); }
     noiseLevel *= Math.exp(-1.5 * dt);
+    updateMenu();
+    updateMusic(!isDanger(head.x, head.z));
     updateDoor(dt, time);
     updateAmbience(dt);
   }
