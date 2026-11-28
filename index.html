@@ -18,7 +18,7 @@
 </head>
 <body>
 <div id="info">
-  <b>Ant Hill · version 17</b> · Press Enter VR. Push off floors and walls with your hands.<br>
+  <b>Ant Hill · version 18</b> · Press Enter VR. Push off floors and walls with your hands.<br>
   Trigger and grip: close hand · A or X: flashlight · Y or ☰: menu · Right stick: turn · Hold B: unstuck (lobby only)<br>
   <span id="net">Connecting…</span>
 </div>
@@ -1027,7 +1027,7 @@ function poseAnt(ant, headPos, headQuat, hands, handQuats) {
     out.addScaledVector(along, -out.dot(along)).normalize();
     const elbow = shoulder.clone().addScaledVector(along, half).addScaledVector(out, bend);
     stretch(ant.arms[i * 2], shoulder, elbow, 0.036);
-    stretch(ant.arms[i * 2 + 1], elbow, wrist, 0.028);
+    stretch(ant.arms[i * 2 + 1], elbow, wrist, 0.036);
     ant.elbows[i].position.copy(elbow);
     ant.wrists[i].position.copy(wrist);
     ant.hands[i].position.copy(hands[i]);
@@ -1913,7 +1913,7 @@ function readButtons(dt) {
 
 // ---------- multiplayer (peer to peer; the first player in is the host) ----------
 const MAX_PLAYERS = 6;
-const room = 'anthill17-' + (new URLSearchParams(location.search).get('room') || location.pathname)
+const room = 'anthill18-' + (new URLSearchParams(location.search).get('room') || location.pathname)
   .toLowerCase().replace(/[^a-z0-9]/g, '').slice(-40);
 const netLabel = document.getElementById('net');
 let peer = null, isHost = true, hostLink = null, myId = 'me';
