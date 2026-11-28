@@ -1,0 +1,257 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grid Gorilla VR</title>
+<style>
+  body{margin:0;overflow:hidden;font-family:sans-serif}
+  #info{position:absolute;top:12px;left:12px;right:12px;color:#fff;text-shadow:0 1px 3px #000}
+</style>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+</head>
+<body>
+<div id="info">Open in a VR headset browser and press Enter VR. Push off the ground with your hands. Right stick: turn. A or X: reset.</div>
+<script type="module">
+import * as THREE from 'three';
+import { VRButton } from 'three/addons/webxr/VRButton.js';
+
+// Tuning
+const GRAVITY = 9.8;
+const ARM_LENGTH = 1.25;   // reach multiplier
+const JUMP_BOOST = 1.15;   // launch strength
+const MAX_SPEED = 8;       // metres per second
+const HAND_RADIUS = 0.07;
+const BODY_HEIGHT = 0.6;   // eye height when resting on the ground
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(devicePixelRatio);
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.body.appendChild(renderer.domElement);
+document.body.appendChild(VRButton.createButton(renderer));
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.Fog(0xcfe9ff, 60, 400);
+
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 2000);
+camera.position.set(0, 1.4, 0);
+const rig = new THREE.Group();
+rig.add(camera);
+scene.add(rig);
+
+// Sunny sky
+const sunDir = new THREE.Vector3(0.4, 0.55, -0.7).normalize();
+const sky = new THREE.Mesh(
+  new THREE.SphereGeometry(900, 32, 16),
+  new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { sunDir: { value: sunDir } },
+    vertexShader: `varying vec3 dir;
+      void main(){ dir = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`,
+    fragmentShader: `uniform vec3 sunDir; varying vec3 dir;
+      void main(){
+        vec3 d = normalize(dir);
+        vec3 col = mix(vec3(0.81,0.91,1.0), vec3(0.18,0.50,0.92), pow(max(d.y,0.0),0.6));
+        float s = max(dot(d,sunDir),0.0);
+        col += vec3(1.0,0.85,0.5) * pow(s,80.0) * 0.5;
+        col = mix(col, vec3(1.0,0.98,0.85), smoothstep(0.9990,0.9994,s));
+        gl_FragColor = vec4(col,1.0);
+      }`
+  })
+);
+scene.add(sky);
+
+scene.add(new THREE.HemisphereLight(0xbfdfff, 0x777766, 1.5));
+const sun = new THREE.DirectionalLight(0xfff2d0, 2);
+sun.position.copy(sunDir);
+scene.add(sun);
+
+// Grid baseplate: one texture tile = 1 metre
+const tile = document.createElement('canvas');
+tile.width = tile.height = 128;
+const g = tile.getContext('2d');
+g.fillStyle = '#9a9da1'; g.fillRect(0, 0, 128, 128);
+g.strokeStyle = '#e8eaed'; g.lineWidth = 4; g.strokeRect(0, 0, 128, 128);
+const gridTex = new THREE.CanvasTexture(tile);
+gridTex.wrapS = gridTex.wrapT = THREE.RepeatWrapping;
+gridTex.repeat.set(1000, 1000);
+gridTex.colorSpace = THREE.SRGBColorSpace;
+gridTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(1000, 1000),
+  new THREE.MeshLambertMaterial({ map: gridTex })
+);
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
+
+// Hands
+const handGeo = new THREE.SphereGeometry(HAND_RADIUS, 20, 14);
+const handMat = new THREE.MeshLambertMaterial({ color: 0x6b4a32 });
+const hands = [0, 1].map(i => {
+  const grip = renderer.xr.getControllerGrip(i);
+  rig.add(grip);
+  const mesh = new THREE.Mesh(handGeo, handMat);
+  mesh.visible = false;
+  scene.add(mesh);
+  const hand = { grip, mesh, source: null, touching: false, anchor: new THREE.Vector3() };
+  grip.addEventListener('connected', e => { hand.source = e.data; });
+  grip.addEventListener('disconnected', () => { hand.source = null; hand.touching = false; mesh.visible = false; });
+  return hand;
+});
+
+const velocity = new THREE.Vector3();
+const history = [];
+const head = new THREE.Vector3();
+const target = new THREE.Vector3();
+const before = new THREE.Vector3();
+const push = new THREE.Vector3();
+let canTurn = true;
+
+function getHead() {
+  rig.updateMatrixWorld(true);
+  return head.setFromMatrixPosition(camera.matrixWorld);
+}
+
+function handTarget(hand) {
+  target.setFromMatrixPosition(hand.grip.matrixWorld);
+  return target.sub(head).multiplyScalar(ARM_LENGTH).add(head);
+}
+
+function keepBodyAboveGround() {
+  const low = getHead().y - BODY_HEIGHT;
+  if (low >= 0) return false;
+  rig.position.y -= low;
+  return true;
+}
+
+function releaseAll() {
+  hands.forEach(h => h.touching = false);
+  history.length = 0;
+}
+
+function reset() {
+  velocity.set(0, 0, 0);
+  releaseAll();
+  getHead();
+  rig.position.x -= head.x;
+  rig.position.z -= head.z;
+  rig.position.y += 1.2 - head.y;
+}
+
+function readButtons() {
+  for (const hand of hands) {
+    const pad = hand.source && hand.source.gamepad;
+    if (!pad) continue;
+    if (pad.buttons[4] && pad.buttons[4].pressed) reset();
+    if (hand.source.handedness !== 'right') continue;
+    const x = pad.axes[2] || 0;
+    if (Math.abs(x) < 0.3) canTurn = true;
+    else if (canTurn && Math.abs(x) > 0.7) {
+      canTurn = false;
+      const angle = -Math.sign(x) * Math.PI / 4;
+      const up = new THREE.Vector3(0, 1, 0);
+      getHead();
+      rig.position.sub(head).applyAxisAngle(up, angle).add(head);
+      rig.rotateY(angle);
+      velocity.applyAxisAngle(up, angle);
+      releaseAll();
+    }
+  }
+}
+
+function move(dt) {
+  const wasTouching = hands.some(h => h.touching);
+  before.copy(rig.position);
+
+  if (!wasTouching) {
+    velocity.y -= GRAVITY * dt;
+    rig.position.addScaledVector(velocity, dt);
+  }
+  if (keepBodyAboveGround()) {
+    velocity.y = Math.max(velocity.y, 0);
+    const drag = Math.exp(-8 * dt);
+    velocity.x *= drag;
+    velocity.z *= drag;
+  }
+
+  // A planted hand stays put, so the body moves the opposite way
+  getHead();
+  push.set(0, 0, 0);
+  let planted = 0;
+  for (const hand of hands) {
+    if (!hand.source) continue;
+    handTarget(hand);
+    if (target.y <= HAND_RADIUS + (hand.touching ? 0.01 : 0)) {
+      if (!hand.touching) {
+        hand.touching = true;
+        hand.anchor.set(target.x, HAND_RADIUS, target.z);
+        if (hand.source.gamepad && hand.source.gamepad.hapticActuators?.[0]) {
+          hand.source.gamepad.hapticActuators[0].pulse(0.3, 30);
+        }
+      }
+      // ARM_LENGTH scales the hand offset only, so body motion maps 1:1
+      push.add(hand.anchor).sub(target);
+      planted++;
+    } else {
+      hand.touching = false;
+    }
+  }
+
+  if (planted) {
+    rig.position.addScaledVector(push, 1 / planted);
+    keepBodyAboveGround();
+    history.push(rig.position.clone().sub(before).divideScalar(dt));
+    if (history.length > 8) history.shift();
+    velocity.set(0, 0, 0);
+  } else if (wasTouching && history.length) {
+    // Launch with the average speed of the last few frames
+    velocity.set(0, 0, 0);
+    history.forEach(v => velocity.add(v));
+    velocity.multiplyScalar(JUMP_BOOST / history.length).clampLength(0, MAX_SPEED);
+    history.length = 0;
+  }
+
+  // Draw hands, never below the floor
+  getHead();
+  for (const hand of hands) {
+    hand.mesh.visible = !!hand.source;
+    if (!hand.source) continue;
+    handTarget(hand);
+    target.y = Math.max(target.y, HAND_RADIUS);
+    hand.mesh.position.copy(target);
+  }
+}
+
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.033);
+  if (renderer.xr.isPresenting && dt > 0) {
+    readButtons();
+    move(dt);
+  }
+  sky.position.copy(getHead());
+  renderer.render(scene, camera);
+});
+
+renderer.xr.addEventListener('sessionstart', () => {
+  rig.position.set(0, 0, 0);
+  rig.rotation.set(0, 0, 0);
+  velocity.set(0, 0, 0);
+  releaseAll();
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+</script>
+</body>
+</html>
