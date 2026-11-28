@@ -18,7 +18,7 @@
 </head>
 <body>
 <div id="info">
-  <b>Ant Hill · version 15</b> · Press Enter VR. Push off floors and walls with your hands.<br>
+  <b>Ant Hill · version 16</b> · Press Enter VR. Push off floors and walls with your hands.<br>
   Trigger and grip: close hand · A or X: flashlight · Y or ☰: menu · Right stick: turn · Hold B: unstuck (lobby only)<br>
   <span id="net">Connecting…</span>
 </div>
@@ -159,6 +159,43 @@ const monster = { x: cellX(HOME[0]), z: cellZ(HOME[1]), yaw: 0, chasing: false,
   target: null, memory: 0, path: [], repath: 0, rest: 0 };
 const dangerCells = [];
 MAP.forEach((l, r) => [...l].forEach((ch, c) => { if (ch === 'T') dangerCells.push([c, r]); }));
+
+// ---- the giant house: far from the ant hill, reached through a hole in the side tunnel ----
+const HOUSE = { x0: -84, x1: -56, z0: -12, z1: 12, h: 16 };
+const ENTRY = { x: cellX(1) - 1.2, z: cellZ(11) };            // hole in the side tunnel wall
+const inHouse = x => x < -40;
+const houseSafe = (x, z) => Math.hypot(x - HOUSE.x1, z) < 4;  // beside the way out
+const HIDES = [[-81, -73, -12, -7.5], [-68, -61, 8, 12]];     // under the table, under the sofa
+const hidden = (x, z) => HIDES.some(([a, b, c, d]) => x > a && x < b && z > c && z < d);
+const WALK = [[-79, -4], [-63, -4], [-63, 5], [-79, 5], [-71, 0]];
+const human = { x: -79, z: 0, yaw: 0, chasing: false, goal: 0, memory: 0, target: null, rest: 0 };
+// players: [{id, x, y, z, noise, immune}]
+function stepHuman(m, players, dt, onCatch) {
+  const prey = players.filter(p => inHouse(p.x) && !p.immune && !houseSafe(p.x, p.z) && !hidden(p.x, p.z));
+  const dist = p => Math.hypot(p.x - m.x, p.z - m.z);
+  const senses = p => dist(p) < 5 + p.noise * 14;
+  const seen = prey.filter(senses).sort((a, b) => dist(a) - dist(b))[0];
+  if (seen) { m.target = seen.id; m.memory = 4; }
+  m.memory -= dt;
+  const target = m.memory > 0 ? prey.find(p => p.id === m.target) : null;
+  m.chasing = !!target;
+  if (m.rest > 0) { m.rest -= dt; m.chasing = false; return; }
+  let [gx, gz] = target ? [target.x, target.z] : WALK[m.goal];
+  gx = Math.min(-62, Math.max(-81, gx)); gz = Math.min(6.5, Math.max(-6, gz));  // he cannot get into corners
+  const d = Math.hypot(gx - m.x, gz - m.z);
+  if (d < 0.3) { if (!target) m.goal = (m.goal + 1 + Math.floor(Math.random() * 3)) % WALK.length; }
+  else {
+    const step = Math.min(d, (target ? 3 : 1.5) * dt);
+    m.x += (gx - m.x) / d * step; m.z += (gz - m.z) / d * step;
+    m.yaw = Math.atan2(-(gx - m.x), -(gz - m.z));
+  }
+  const caught = prey.find(p => dist(p) < 2.1 && p.y < 2.5);   // climbing high keeps you out of reach
+  if (caught) {
+    m.yaw = Math.atan2(-(caught.x - m.x), -(caught.z - m.z));
+    Object.assign(m, { target: null, chasing: false, memory: 0, rest: 4.5 });
+    onCatch(caught.id);
+  }
+}
 
 // players: [{id, x, z, noise, immune}]. Calls onCatch(id) when it grabs someone.
 function stepMonster(m, players, dt, onCatch) {
@@ -343,6 +380,8 @@ const SOUNDS = {
   stomp: (o, v) => { tone(o, 0, 0.14, 75, 0.9 * v, 'sine', 35); noise(o, 0, 0.08, 900, 0.6 * v); },
   bite: o => { noise(o, 0, 0.12, 2500, 1.0, 'bandpass'); tone(o, 0, 0.25, 130, 0.9, 'square', 40);
     noise(o, 0.05, 0.4, 600, 0.9, 'lowpass', 150); },
+  boom: o => { tone(o, 0, 0.45, 55, 1.2, 'sine', 25); noise(o, 0, 0.25, 220, 1.0); },
+  hum: o => [[0, 130], [0.45, 110], [0.9, 123]].forEach(([d, f]) => { tone(o, d, 0.42, f, 0.6, 'sawtooth', f * 0.92); tone(o, d, 0.42, f * 2.5, 0.12); }),
   screech: o => {
     for (const f of [620, 890, 1370]) tone(o, 0, 1.0, f, 0.3, 'sawtooth', f * rand(1.6, 2.2));
     noise(o, 0, 1.0, 3000, 0.8, 'bandpass', 800);
@@ -534,6 +573,147 @@ function updatePit(dt) {
     soon.position.copy(getHead()).addScaledVector(f, 0.9);
     soon.lookAt(head);
   }
+}
+
+// ---------- the giant house ----------
+const houseTex = (w, h, draw, rx, ry) => { const t = canvasTex(w, h, draw, 1); t.repeat.set(rx, ry); return t; };
+const planks = houseTex(256, 256, g => {
+  for (let i = 0; i < 4; i++) {
+    g.fillStyle = ['#8a5a32', '#7c4f2c', '#94633a', '#845530'][i]; g.fillRect(i * 64, 0, 64, 256);
+    g.fillStyle = '#3d2615'; g.fillRect(i * 64, 0, 3, 256); g.fillRect(i * 64, (i * 97) % 256, 64, 3);
+  }
+}, 5, 4);
+const wallpaper = houseTex(128, 128, g => {
+  g.fillStyle = '#9aa58a'; g.fillRect(0, 0, 128, 128);
+  g.fillStyle = '#7f8b72'; for (let x = 0; x < 128; x += 32) g.fillRect(x, 0, 10, 128);
+}, 8, 3);
+// a box you can see and climb on
+function block(x0, y0, z0, x1, y1, z1, color, surface = 'root', mat) {
+  const m = mesh(unitBox, mat || lambert(color), V((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), V(x1 - x0, y1 - y0, z1 - z0));
+  m.receiveShadow = true;
+  addBox(x0, y0, z0, x1, y1, z1, surface);
+  return m;
+}
+{ const { x0, x1, z0, z1, h } = HOUSE;
+  block(x0 - 1, -1, z0 - 1, x1 + 1, 0, z1 + 1, 0, 'root', lambert(0xffffff, planks));
+  const paper = lambert(0xffffff, wallpaper);
+  block(x0 - 1, 0, z0 - 1, x1 + 1, h, z0, 0, 'root', paper); block(x0 - 1, 0, z1, x1 + 1, h, z1 + 1, 0, 'root', paper);
+  block(x0 - 1, 0, z0, x0, h, z1, 0, 'root', paper); block(x1, 0, z0, x1 + 1, h, z1, 0, 'root', paper);
+  block(x0, h, z0, x1, h + 1, z1, 0xcfc8b8);
+  for (const z of [z0, z1 - 0.2]) block(x0, 0, z, x1, 0.8, z + 0.2, 0xe8e2d4);             // skirting boards
+  // table to hide under, and a chair
+  block(-81, 4.4, -12, -73, 4.9, -7.5, 0x6b3f1f);
+  for (const [x, z] of [[-81, -12], [-73.5, -12], [-81, -8], [-73.5, -8]]) block(x, 0, z, x + 0.5, 4.4, z + 0.5, 0x5a3418);
+  block(-71, 2.6, -11, -68, 3, -8, 0x8a2f24); block(-71, 3, -11, -68, 6.5, -10.6, 0x8a2f24);
+  for (const [x, z] of [[-71, -11], [-68.4, -11], [-71, -8.4], [-68.4, -8.4]]) block(x, 0, z, x + 0.4, 2.6, z + 0.4, 0x6b221a);
+  // sofa with a gap underneath
+  block(-68, 1.2, 8, -61, 2.8, 12, 0x34557a, 'dirt'); block(-68, 2.8, 10.8, -61, 5.5, 12, 0x2b4766, 'dirt');
+  for (const x of [-68, -61.5]) block(x, 0, 8, x + 0.5, 1.2, 8.5, 0x222222);
+  // a stack of books you can climb like stairs
+  [0xa83232, 0x2f6b46, 0x2d4f8f, 0xb58a2a, 0x6a3a7a].forEach((c, i) =>
+    block(-84, i * 0.7, 5.5 + i * 1.1, -81, (i + 1) * 0.7, 12, c));
+  // bookshelf, window, picture, door
+  block(-84, 0, -5, -82.5, 9, 1, 0x4a2c16);
+  mesh(unitBox, new THREE.MeshBasicMaterial({ color: 0x1b2a55, fog: false }), V(-70, 9, z0 + 0.03), V(6, 4.5, 0.05));
+  for (const [w, hh] of [[6.3, 0.2], [0.2, 4.6]]) mesh(unitBox, lambert(0xeeeeee), V(-70, 9, z0 + 0.1), V(w, hh, 0.1));
+  mesh(unitBox, lambert(0x5a3418), V(-75, 6.5, z1 - 0.05), V(5, 13, 0.1));
+  mesh(ball, lambert(0xd4a52a), V(-73.2, 6, z1 - 0.2), V(0.3, 0.3, 0.3));
+  // giant things on the floor
+  mesh(unitBox, lambert(0x7a2b35), V(-71, 0.012, 0), V(14, 0.02, 9)).receiveShadow = true;  // rug
+  mesh(stick, lambert(0xd8d8d8), V(-60, 0.8, -9), V(0.9, 1.6, 0.9));                       // mug
+  addBox(-60.8, 0, -9.8, -59.2, 1.6, -8.2, 'metal');
+  for (let i = 0; i < 18; i++) mesh(ball, lambert(0xc9964f), V(rand(-80, -61), 0.06, rand(-6, 6)), V(rand(0.05, 0.2), 0.07, rand(0.05, 0.2)));
+  for (const [x, z] of [[-77, -3], [-63, 4]]) {
+    const l = new THREE.PointLight(0xffd9a0, 60, 34, 1.2); l.position.set(x, 11, z); scene.add(l);
+    mesh(ball, new THREE.MeshBasicMaterial({ color: 0xffe9c0, fog: false }), V(x, 11.6, z), V(0.8, 0.5, 0.8));
+  }
+}
+// the holes you walk through
+function portal(x, z, text) {
+  const dark = new THREE.MeshBasicMaterial({ color: 0x050302, fog: false });
+  mesh(unitBox, dark, V(x, 0.55, z), V(0.06, 1.1, 1.4));
+  mesh(new THREE.CylinderGeometry(0.7, 0.7, 0.06, 28), dark, V(x, 1.1, z)).rotation.z = Math.PI / 2;
+  const sign = canvasTex(256, 64, g => {
+    g.fillStyle = '#f2e6c0'; g.fillRect(0, 0, 256, 64);
+    g.fillStyle = '#222'; g.font = 'bold 36px sans-serif'; g.textAlign = 'center'; g.fillText(text, 128, 45);
+  });
+  const plate = mesh(new THREE.PlaneGeometry(1.2, 0.3), new THREE.MeshBasicMaterial({ map: sign, fog: false }), V(x, 2.05, z));
+  plate.rotation.y = x === ENTRY.x ? Math.PI / 2 : -Math.PI / 2;
+  plate.position.x += x === ENTRY.x ? 0.05 : -0.05;
+}
+portal(ENTRY.x + 0.04, ENTRY.z, 'THE HOUSE');
+portal(HOUSE.x1 - 0.04, 0, 'ANT HILL');
+function updatePortals() {
+  getHead();
+  const outside = scene.fog;
+  if (!inHouse(head.x) && head.x < ENTRY.x + 0.55 && Math.abs(head.z - ENTRY.z) < 0.8) placeHead(HOUSE.x1 - 2, 0.7, 0);
+  else if (inHouse(head.x) && head.x > HOUSE.x1 - 0.55 && Math.abs(head.z) < 0.8) placeHead(ENTRY.x + 1.8, 0.7, ENTRY.z);
+  const big = inHouse(getHead().x);                         // you can see much farther in the house
+  outside.near = big ? 20 : 5; outside.far = big ? 70 : 28;
+  outside.color.setHex(big ? 0x14100c : 0x070403);
+}
+
+// the human
+function makeHuman() {
+  const skin = lambert(0xc9a58f), shirtM = lambert(0x6d6f73), jeans = lambert(0x2c3a52), shoe = lambert(0x1c1a19);
+  const black = new THREE.MeshBasicMaterial({ color: 0x050202 }), glint = new THREE.MeshBasicMaterial({ color: 0xfff2d8, fog: false });
+  const g = new THREE.Group(); scene.add(g);
+  const blob = (parent, mat, x, y, z, sx, sy, sz) => mesh(ball, mat, V(x, y, z), V(sx, sy, sz), parent);
+  const legs = [-1, 1].map(side => {
+    const hip = new THREE.Group(); hip.position.set(side * 0.75, 6.4, 0); g.add(hip);
+    limb(hip, jeans, V(), V(0, -5.8, 0), 0.55);
+    blob(hip, jeans, 0, -3, 0, 0.6, 0.6, 0.6);
+    blob(hip, shoe, 0, -5.95, -0.55, 0.75, 0.45, 1.45);
+    return hip;
+  });
+  blob(g, shirtM, 0, 8.4, 0, 1.7, 2.5, 1.05);
+  blob(g, jeans, 0, 6.5, 0, 1.35, 0.8, 0.9);
+  const arms = [-1, 1].map(side => {
+    const arm = new THREE.Group(); arm.position.set(side * 1.7, 9.8, 0); g.add(arm);
+    blob(arm, shirtM, 0, 0, 0, 0.55, 0.55, 0.55);
+    limb(arm, shirtM, V(), V(side * 0.4, -2.2, 0), 0.42);
+    limb(arm, skin, V(side * 0.4, -2.2, 0), V(side * 0.45, -4.6, -0.3), 0.28);
+    blob(arm, skin, side * 0.45, -4.9, -0.35, 0.38, 0.5, 0.3);
+    return arm;
+  });
+  const head = new THREE.Group(); head.position.set(0, 11.9, -0.1); g.add(head);
+  limb(g, skin, V(0, 10.5, 0), V(0, 11.3, 0), 0.45);
+  blob(head, skin, 0, 0, 0, 1.0, 1.2, 1.0);
+  blob(head, lambert(0x2a1a10), 0, 0.45, 0.18, 1.08, 0.95, 1.05);
+  for (const side of [-1, 1]) {                    // hollow eyes
+    blob(head, black, side * 0.36, 0.08, -0.9, 0.24, 0.2, 0.12);
+    blob(head, glint, side * 0.36, 0.08, -1.02, 0.05, 0.05, 0.02);
+  }
+  blob(head, skin, 0, -0.18, -1.0, 0.15, 0.3, 0.2);
+  blob(head, black, 0, -0.58, -0.84, 0.48, 0.12, 0.14);
+  return { g, legs, arms, head, stride: 0 };
+}
+const giant = makeHuman();
+let humanSpeed = 0, thudSide = 0, humWait = 2;
+const lastHuman = { x: human.x, z: human.z };
+function updateHuman(dt, time) {
+  const walked = Math.hypot(human.x - lastHuman.x, human.z - lastHuman.z) / Math.max(dt, 0.001);
+  lastHuman.x = human.x; lastHuman.z = human.z;
+  humanSpeed += ((walked < 8 ? walked : 0) - humanSpeed) * Math.min(1, dt * 6);
+  const walking = Math.min(1, humanSpeed);
+  giant.stride += dt * humanSpeed * 1.3;
+  const swing = Math.sin(giant.stride);
+  giant.g.position.set(human.x, Math.abs(Math.cos(giant.stride)) * 0.15 * walking, human.z);
+  giant.g.rotation.y = human.yaw;
+  giant.legs.forEach((l, i) => l.rotation.x = swing * (i ? -0.35 : 0.35) * walking);
+  giant.arms.forEach((a, i) => a.rotation.x = swing * (i ? 0.3 : -0.3) * walking + (human.chasing ? 0.9 : 0));
+  giant.head.rotation.set(human.chasing ? -0.45 : Math.sin(time * 0.7) * 0.15 - 0.2, Math.sin(time * 0.4) * (human.chasing ? 0 : 0.7), 0);
+  const stomping = corpses.find(c => c.stomp && c.age < SCARE);
+  if (stomping) {                                        // lift a foot high, then slam it down
+    const t = stomping.age;
+    giant.legs[1].rotation.x = t < STOMP_AT - 0.2 ? Math.min(1, t / 0.6) * 0.9 : Math.max(0.2, 0.9 - (t - STOMP_AT + 0.2) * 4);
+    giant.head.rotation.set(-0.7, 0, 0);
+  }
+  const listening = inHouse(head.x) && scareTime <= 0;
+  const side = Math.sign(swing) || 1;
+  if (side !== thudSide) { thudSide = side; if (walking > 0.4 && listening) sound('boom', V(human.x, 0.5, human.z), 1, true); }
+  humWait -= dt;
+  if (humWait <= 0) { if (listening) sound('hum', V(human.x, 8, human.z), 1, true); humWait = human.chasing ? 2 : rand(4, 7); }
 }
 
 // ---------- hazard door ----------
@@ -950,9 +1130,15 @@ scareScene.add(scare.g);
 const scareFloor = mesh(new THREE.CircleGeometry(5, 40), lambert(0xffffff, gravel('#4a3120', 8)), V(), null, scareScene);
 scareFloor.rotation.x = -Math.PI / 2;
 
+const STOMP_AT = 1.3;
 const SCARE = 4.2, THROW_AT = 1.5, HIT_AT = 1.95, BITE_AT = 3.0;
-let scareTime = 0, impactDone = false, bitten = false;
+let scareKind = 'bite', scareTime = 0, impactDone = false, bitten = false;
 const scareFrom = V(), scareDir = V();
+const sole = new THREE.Group(); scareScene.add(sole);
+mesh(ball, lambert(0x1c1a19), V(0, 0.35, 0), V(1.1, 0.5, 1.9), sole);
+for (let i = -4; i <= 4; i++) mesh(unitBox, lambert(0x4a4440), V(0, -0.14, i * 0.32), V(1.5 - Math.abs(i) * 0.16, 0.06, 0.12), sole);
+limb(sole, lambert(0x2c3a52), V(0, 0.5, 0.5), V(0, 6, 1.4), 0.6);
+sole.visible = false;
 const bloodMat = new THREE.MeshBasicMaterial({ color: 0x9a0000, fog: false });
 const goreMat = new THREE.MeshBasicMaterial({ color: 0x4d0000, fog: false });
 const drops = Array.from({ length: 220 }, (_, i) => {
@@ -1000,7 +1186,7 @@ const buzz = (power, ms) => hands.forEach(h => h.source?.gamepad?.hapticActuator
 const CORPSE_TIME = 30;
 const corpses = [];
 // from: where the monster stands. The body is acted out, then lies there for CORPSE_TIME.
-function addCorpse(x, z, color, mask, fromX, fromZ) {
+function addCorpse(x, z, color, mask, fromX, fromZ, stomp = false) {
   const ant = makeAnt(color);
   wear(ant, mask);
   ant.tag.visible = false;
@@ -1011,7 +1197,7 @@ function addCorpse(x, z, color, mask, fromX, fromZ) {
   if (toward.lengthSq() < 0.01) toward.set(0, 0, 1);
   toward.normalize();
   const jaws = V(fromX, 1.75, fromZ).addScaledVector(toward, 0.85);
-  if (!isDanger(jaws.x, jaws.z)) jaws.set(x, 1.75, z);
+  if (!stomp && !isDanger(jaws.x, jaws.z)) jaws.set(x, 1.75, z);
   const pool = mesh(new THREE.PlaneGeometry(1.8, 1.8), splatMat(), V(x, 0.015, z));
   pool.rotation.set(-Math.PI / 2, 0, rand(0, 7));
   const bits = new THREE.Group(); scene.add(bits);       // splatter around the body
@@ -1024,13 +1210,40 @@ function addCorpse(x, z, color, mask, fromX, fromZ) {
     m.visible = false;
     return { m, v: V() };
   });
-  const c = { ant, pool, bits, spray, jaws, start: V(x, 0.55, z), rest: V(x, 0.17, z),
+  const c = { ant, pool, bits, spray, jaws, stomp, start: V(x, 0.55, z), rest: V(x, 0.17, z),
     yaw: Math.atan2(toward.x, toward.z), age: 0 };
   corpses.push(c);
   actCorpse(c, 0);
   if (corpses.length > 8) corpses[0].age = Infinity;
 }
+function actStomped(c, dt) {
+  const before = c.age;
+  c.age += dt;
+  const flat = c.age >= STOMP_AT;
+  c.ant.root.position.copy(flat ? c.rest : c.start);
+  if (flat) c.ant.root.position.y = 0.06;
+  c.ant.root.rotation.set(flat ? -Math.PI / 2 : 0, c.yaw, 0);
+  c.ant.root.scale.set(1, 1, flat ? 0.3 : 1);                 // squashed
+  if (before < STOMP_AT && flat) {
+    if (scareTime <= 0) { sound('boom', c.rest, 1, true); sound('bite', c.rest); }
+    for (const d of c.spray) {
+      d.m.position.copy(c.rest);
+      d.v.set(rand(-2.2, 2.2), rand(0.3, 1.8), rand(-2.2, 2.2));
+      d.m.visible = true;
+    }
+  }
+  for (const d of c.spray) {
+    if (!d.m.visible) continue;
+    d.v.y -= 4 * dt;
+    d.m.position.addScaledVector(d.v, dt);
+    if (d.m.position.y < 0.04) { d.m.position.y = 0.04; d.v.set(0, 0, 0); }
+  }
+  c.bits.visible = c.pool.visible = flat;
+  c.pool.position.y = 0.04;                                    // above the rug
+  c.pool.scale.setScalar(Math.min(1.4, 0.6 + Math.max(0, c.age - STOMP_AT) / 4));
+}
 function actCorpse(c, dt) {
+  if (c.stomp) { actStomped(c, dt); return; }
   const before = c.age;
   c.age += dt;
   const t = c.age;
@@ -1084,7 +1297,7 @@ function updateCorpses(dt) {
 }
 // what the monster does while others watch it
 function actMonster() {
-  const c = corpses.find(c => c.age < SCARE);
+  const c = corpses.find(c => !c.stomp && c.age < SCARE);
   if (!c) return;
   const t = c.age;
   const open = t < 0.65 ? 1 : t < THROW_AT ? 0.15 : t < 2.6 ? 0.9 : t < BITE_AT ? 1 : t < BITE_AT + 0.8 ? Math.abs(Math.sin(t * 22)) * 0.6 : 0.2;
@@ -1092,23 +1305,46 @@ function actMonster() {
   beast.head.rotation.set(t < THROW_AT ? 0.25 : t < HIT_AT ? -0.5 : t < BITE_AT + 0.8 ? -0.65 : 0, 0, 0);
 }
 
-function startScare() {
+function startScare(kind = 'bite') {
   if (scareTime > 0) return;
+  scareKind = kind;
+  scare.g.visible = kind !== 'stomp';
+  sole.visible = false;
   scareTime = SCARE; impactDone = bitten = false;
   drops.forEach(d => d.m.visible = false);
   screenBlood.forEach(m => m.visible = false);
   scareFrom.copy(getHead());
   camera.getWorldDirection(scareDir); scareDir.y = 0; scareDir.normalize();
-  sound('screech');
+  sound(kind === 'stomp' ? 'hum' : 'screech');
   buzz(0.6, 400);
 }
 // Your view is never spun or moved: the monster and the floor move around you instead.
+function updateStomp(t, dt) {
+  // the shoe rises into view above you, hangs there, then slams down
+  const slam = Math.min(1, Math.max(0, (t - STOMP_AT + 0.2) / 0.2));
+  const height = 2.6 - Math.min(1, t / 0.8) * 1.2 - slam * 1.5;
+  const dark = t > STOMP_AT + 0.06;
+  sole.visible = scareFloor.visible = !dark;
+  sole.position.copy(scareFrom).addScaledVector(scareDir, 1.1 - slam * 0.9);
+  sole.position.y += height;
+  sole.rotation.set(0.5 * (1 - slam), Math.atan2(scareDir.x, scareDir.z), 0, 'YXZ');
+  scareFloor.position.set(scareFrom.x, scareFrom.y - 0.7, scareFrom.z);
+  if (!bitten && t >= STOMP_AT) {
+    bitten = true;
+    sound('boom'); sound('bite'); buzz(1, 800);
+    burst(scareFrom.clone().addScaledVector(scareDir, 0.5), 0, drops.length, 2.2);
+    splashView(screenBlood.length);
+  }
+  for (const d of drops) if (d.m.visible) { d.v.y -= 4 * dt; d.m.position.addScaledVector(d.v, dt); }
+  scareScene.background = new THREE.Color().setRGB(dark ? 0.08 : 0.04, 0, 0);
+}
 function updateScare(dt, time) {
   if (scareTime <= 0) return;
   const before = SCARE - scareTime;
   scareTime -= dt;
   if (scareTime <= 0) { goHome(); return; }
   const t = SCARE - scareTime;
+  if (scareKind === 'stomp') { updateStomp(t, dt); return; }
   const mix = (a, b, k) => a + (b - a) * Math.min(1, Math.max(0, k));
   let dist, lift = 0, floorY, mouth, tilt = 0;
   if (t < THROW_AT) {                       // rush in, grab with the pincers, lift you high
@@ -1435,13 +1671,13 @@ function readButtons(dt) {
     }
   }
   // never an escape from the monster: lobby only
-  unstuckHeld = unstuck && !isDanger(getHead().x, head.z) ? unstuckHeld + dt : 0;
+  unstuckHeld = unstuck && !isDanger(getHead().x, head.z) && (!inHouse(head.x) || houseSafe(head.x, head.z)) ? unstuckHeld + dt : 0;
   if (unstuckHeld > 1) { unstuckHeld = 0; goHome(); }
 }
 
 // ---------- multiplayer (peer to peer; the first player in is the host) ----------
 const MAX_PLAYERS = 6;
-const room = 'anthill15-' + (new URLSearchParams(location.search).get('room') || location.pathname)
+const room = 'anthill16-' + (new URLSearchParams(location.search).get('room') || location.pathname)
   .toLowerCase().replace(/[^a-z0-9]/g, '').slice(-40);
 const netLabel = document.getElementById('net');
 let peer = null, isHost = true, hostLink = null, myId = 'me';
@@ -1526,13 +1762,14 @@ function join() {
 }
 function receiveWorld(d) {
   if (!d) return;
-  if (d.type === 'caught') { startScare(); return; }
-  if (d.type === 'corpse') { addCorpse(num(d.x), num(d.z), Math.abs(num(d.c) | 0), Math.abs(num(d.w) | 0) % 512, num(d.mx), num(d.mz)); return; }
+  if (d.type === 'caught') { startScare(d.kind === 'stomp' ? 'stomp' : 'bite'); return; }
+  if (d.type === 'corpse') { addCorpse(num(d.x), num(d.z), Math.abs(num(d.c) | 0), Math.abs(num(d.w) | 0) % 512, num(d.mx), num(d.mz), !!d.stomp); return; }
   if (d.type !== 'world') return;
   const ids = new Set();
   for (const [id, s] of d.players || []) if (id !== myId) { ids.add(id); receivePlayer(id, s); }
   others.forEach((_, id) => { if (!ids.has(id)) removePlayer(id); });
   Object.assign(monster, { x: num(d.m?.[0]), z: num(d.m?.[1]), yaw: num(d.m?.[2]), chasing: !!d.m?.[3] });
+  Object.assign(human, { x: num(d.hm?.[0]), z: num(d.hm?.[1]), yaw: num(d.hm?.[2]), chasing: !!d.hm?.[3] });
   setDoor(!!d.door);
 }
 
@@ -1550,12 +1787,12 @@ function pressDoor() {
 let myImmune = 0, sendWait = 0;
 function hostUpdate(dt) {
   getHead();
-  const everyone = [{ id: myId, x: head.x, z: head.z, noise: noiseLevel,
+  const everyone = [{ id: myId, x: head.x, y: head.y, z: head.z, noise: noiseLevel,
     immune: !renderer.xr.isPresenting || scareTime > 0 || myImmune > 0 }];
   const now = performance.now();
   others.forEach((o, id) => {
     o.immune -= dt;
-    if (o.s && now - o.seen < 2000) everyone.push({ id, x: o.s.h[0], z: o.s.h[2], noise: o.s.n, immune: o.immune > 0 });
+    if (o.s && now - o.seen < 2000) everyone.push({ id, x: o.s.h[0], y: o.s.h[1], z: o.s.h[2], noise: o.s.n, immune: o.immune > 0 });
   });
   stepMonster(monster, everyone, dt, id => {
     const victim = everyone.find(p => p.id === id);
@@ -1566,6 +1803,17 @@ function hostUpdate(dt) {
     if (id === myId) { startScare(); return; }
     others.get(id).immune = 7;
     links.get(id)?.send({ type: 'caught' });
+  });
+
+  stepHuman(human, everyone, dt, id => {
+    const victim = everyone.find(p => p.id === id);
+    const look = id === myId ? { c: myColor, w: myWear } : others.get(id).s;
+    const body = { type: 'corpse', stomp: true, x: victim.x, z: victim.z, c: look.c, w: look.w, mx: human.x, mz: human.z };
+    addCorpse(body.x, body.z, body.c, body.w, body.mx, body.mz, true);
+    links.forEach(l => l.open && l.send(body));
+    if (id === myId) { startScare('stomp'); return; }
+    others.get(id).immune = 7;
+    links.get(id)?.send({ type: 'caught', kind: 'stomp' });
   });
 
   // the door closes by itself, but never on top of someone
@@ -1580,7 +1828,8 @@ function send() {
     if (!links.size) return;
     const players = [[myId, myState()]];
     others.forEach((o, id) => players.push([id, o.s]));
-    const msg = { type: 'world', players, m: [monster.x, monster.z, monster.yaw, monster.chasing], door: doorway.wanted };
+    const msg = { type: 'world', players, m: [monster.x, monster.z, monster.yaw, monster.chasing], door: doorway.wanted,
+      hm: [human.x, human.z, human.yaw, human.chasing] };
     links.forEach(l => l.open && l.send(msg));
   } else if (hostLink?.open) {
     hostLink.send({ type: 'state', s: myState() });
@@ -1614,6 +1863,7 @@ function updateAmbience(dt) {
   const at = V(monster.x, 1.2, monster.z);
   const hunting = monster.chasing;
   breathWait -= dt; chitterWait -= dt; ambientWait -= dt; beastStep -= dt; callWait -= dt;
+  if (inHouse(head.x)) breathWait = chitterWait = beastStep = callWait = 1;
   if (breathWait <= 0) { sound('breath', at, hunting ? 1.4 : 1, true); breathWait = hunting ? 1.9 : 3; }
   if (chitterWait <= 0) { sound('chitter', at, hunting ? 1.5 : 1, true); chitterWait = hunting ? rand(0.5, 1) : rand(2, 4); }
   if (beastStep <= 0) { sound('stomp', at, hunting ? 1 : 0.7, true); beastStep = hunting ? 0.28 : 0.65; }
@@ -1697,7 +1947,8 @@ renderer.setAnimationLoop(() => {
     updateMenu();
     updateShop();
     updatePit(dt);
-    updateMusic(!isDanger(head.x, head.z));
+    updatePortals();
+    updateMusic(!isDanger(head.x, head.z) && !inHouse(head.x));
     updateDoor(dt, time);
     updateAmbience(dt);
   }
@@ -1713,6 +1964,7 @@ renderer.setAnimationLoop(() => {
   openMouth(beast, monster.chasing ? 0.35 + 0.35 * Math.abs(Math.sin(time * 8)) : 0.08);
   updateCorpses(dt);
   actMonster();
+  updateHuman(dt, time);
   updateScare(dt, time);
   renderer.render(scareTime > 0 ? scareScene : scene, camera);
 });
