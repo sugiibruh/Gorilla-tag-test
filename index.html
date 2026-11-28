@@ -18,7 +18,7 @@
 </head>
 <body>
 <div id="info">
-  <b>Ant Hill · version 9</b> · Press Enter VR. Push off floors and walls with your hands.<br>
+  <b>Ant Hill · version 10</b> · Press Enter VR. Push off floors and walls with your hands.<br>
   Trigger and grip: close hand · A or X: flashlight · Y or ☰: menu · Right stick: turn · Hold B: unstuck (lobby only)<br>
   <span id="net">Connecting…</span>
 </div>
@@ -210,7 +210,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // ---------- tuning ----------
 const GRAVITY = 9.8, ARM_LENGTH = 1.25, JUMP_POWER = 1.45, MAX_SPEED = 8;
-const WALL_SLIDE = 1.6, LET_GO = 0.008, HAND_R = 0.07, BODY_R = 0.24;
+const WALL_SLIDE = 1.6, LET_GO = 0.008, HAND_R = 0.07, MAX_LAG = 0.04, BODY_R = 0.24;
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const UP = V(0, 1, 0);
@@ -1024,7 +1024,7 @@ function move(dt) {
     if (!hand.touching && hand.pos.distanceTo(target) > 1) hand.pos.copy(target);
     if (hand.touching) {
       const off = target.clone().sub(hand.anchor);
-      if (off.dot(hand.normal) > LET_GO || off.length() > 0.5) hand.touching = false;
+      if (off.dot(hand.normal) > LET_GO || off.length() > 0.3) hand.touching = false;
       else if (Math.abs(hand.normal.y) < 0.5) {              // walls are slippery
         const slid = [hand.anchor.x, hand.anchor.y - WALL_SLIDE * dt, hand.anchor.z];
         collide(slid, HAND_R);
@@ -1043,8 +1043,11 @@ function move(dt) {
           hand.anchor.copy(point); hand.normal.copy(normal);
           if (speed > 0.6) impact(hand, hit.surface, speed);
         }
-      } else {
-        hand.pos.copy(target);
+      }
+      if (!hand.touching) {                      // follow the controller, resting on top of surfaces
+        const free = target.toArray();
+        collide(free, HAND_R);
+        hand.pos.set(...free);
       }
     }
     if (hand.touching) {
@@ -1062,6 +1065,18 @@ function move(dt) {
     rig.position.addScaledVector(push.divideScalar(planted), 1);
     velocity.set(0, 0, 0);
     collideBody();
+    getHead();
+    for (const hand of hands) {
+      if (!hand.source || !hand.touching) continue;
+      const gap = handTarget(hand).sub(hand.anchor);
+      gap.addScaledVector(hand.normal, -gap.dot(hand.normal));     // sideways part only
+      const lag = gap.length();
+      if (lag <= MAX_LAG) continue;
+      const moved = hand.anchor.clone().addScaledVector(gap, 1 - MAX_LAG / lag).toArray();
+      collide(moved, HAND_R);
+      hand.anchor.set(...moved);
+      hand.pos.copy(hand.anchor);
+    }
     const step = rig.position.clone().sub(before).divideScalar(dt);
     // the little snap when a hand first lands is not a push, so it never counts
     if (!landed) { history.push(step); if (history.length > 7) history.shift(); }
@@ -1115,7 +1130,7 @@ function readButtons(dt) {
 
 // ---------- multiplayer (peer to peer; the first player in is the host) ----------
 const MAX_PLAYERS = 6;
-const room = 'anthill9-' + (new URLSearchParams(location.search).get('room') || location.pathname)
+const room = 'anthill10-' + (new URLSearchParams(location.search).get('room') || location.pathname)
   .toLowerCase().replace(/[^a-z0-9]/g, '').slice(-40);
 const netLabel = document.getElementById('net');
 let peer = null, isHost = true, hostLink = null, myId = 'me';
