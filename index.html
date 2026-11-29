@@ -18,7 +18,7 @@
 </head>
 <body>
 <div id="info">
-  <b>Ant Hill · version 19</b> · Press Enter VR. Push off floors and walls with your hands.<br>
+  <b>Ant Hill · version 20</b> · Press Enter VR. Push off floors and walls with your hands.<br>
   Trigger and grip: close hand · A or X: flashlight · Y or ☰: menu · Right stick: turn · Hold B: unstuck (lobby only)<br>
   <span id="net">Connecting…</span>
 </div>
@@ -793,7 +793,8 @@ let myName = cleanName(saved.name) || 'ANT' + Math.floor(rand(100, 999));
 let myWear = Math.abs(saved.wear | 0) % 32768;
 const count = v => Number.isFinite(v) && v > 0 ? Math.floor(v) : 0;
 let coins = count(saved.coins), xp = count(saved.xp), owned = count(saved.owned) % 32768;
-const saveMe = () => { try { localStorage.setItem('anthill-me', JSON.stringify({ color: myColor, name: myName, wear: myWear, coins, xp, owned })); } catch {} };
+let hasBag = !!saved.bag;
+const saveMe = () => { try { localStorage.setItem('anthill-me', JSON.stringify({ color: myColor, name: myName, wear: myWear, coins, xp, owned, bag: hasBag })); } catch {} };
 const myAnt = makeAnt(myColor);
 myAnt.head.visible = false;                         // hidden from you, shown in the mirror
 myAnt.tag.visible = false;
@@ -940,11 +941,11 @@ function updateFood(dt) {
   for (const hand of hands) {
     const grip = (hand.curl[1] || 0) > 0.6;
     const mine = pantry.find(f => f.hand === hand);
-    if (grip && !hand.gripping && !mine && hand.source) {
+    if (grip && !hand.gripping && !mine && hand.source && bag.hand !== hand) {
       const near = pantry.find(f => f.g.visible && !f.hand && f.g.position.distanceTo(hand.pos) < 0.28);
       if (near) { near.hand = hand; sound('root', hand.pos); }
     }
-    if (!grip && mine) { mine.hand = null; mine.fall = 0.001; }
+    if (!grip && mine && !intoBag(mine, hand)) { mine.hand = null; mine.fall = 0.001; }
     hand.gripping = grip;
   }
   for (const f of pantry) {
@@ -955,7 +956,8 @@ function updateFood(dt) {
     }
     if (f.hand) {
       f.g.position.copy(f.hand.pos).add(V(0, 0.09, 0));
-      if (f.g.position.distanceTo(head) < 0.22) {                    // eat it
+      const front = f.g.position.clone().sub(head).applyQuaternion(yawOnly().invert()).z < -0.05;
+      if (front && f.g.position.distanceTo(head) < 0.22) {           // eat it (in front of your face)
         removeFood(f); sound('munch'); continue;
       }
     } else if (f.fall) {
@@ -977,7 +979,144 @@ function updateFood(dt) {
   }
 }
 // you carry food through the hole with you
-function dropAll() { pantry.forEach(f => { if (f.hand) removeFood(f); }); }
+function dropAll() { pantry.forEach(f => { if (f.hand) removeFood(f); }); bagToBack(); }
+
+// ---------- food backpack ----------
+const BAG_PRICE = 50, BAG_SIZE = 20;
+function makeBag() {
+  const g = new THREE.Group();
+  const cloth = lambert(0x6b7a2a), trim = lambert(0x3d4718), leather = lambert(0x4a2a12);
+  const round = (mat, x, y, z, sx, sy, sz) => mesh(ball, mat, V(x, y, z), V(sx, sy, sz), g);
+  round(cloth, 0, 0, 0, 0.16, 0.19, 0.11);                       // sack
+  round(trim, 0, 0.11, 0.015, 0.15, 0.08, 0.11);                 // flap
+  round(trim, 0, -0.06, 0.09, 0.1, 0.08, 0.05);                  // front pocket
+  round(leather, 0, 0.07, 0.12, 0.022, 0.03, 0.012);             // buckle
+  for (const s of [-1, 1]) {                                     // shoulder straps
+    limb(g, leather, V(s * 0.08, 0.14, -0.06), V(s * 0.11, 0.02, -0.16), 0.018);
+    limb(g, leather, V(s * 0.11, 0.02, -0.16), V(s * 0.09, -0.13, -0.07), 0.018);
+  }
+  const canvas = document.createElement('canvas'); canvas.width = 128; canvas.height = 64;
+  const tex = new THREE.CanvasTexture(canvas);
+  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true }));
+  tag.scale.set(0.16, 0.08, 1); tag.position.set(0, 0.27, 0); g.add(tag);
+  let shown = -1;
+  g.userData.count = n => {
+    if (n === shown) return;
+    shown = n;
+    const c = canvas.getContext('2d');
+    c.clearRect(0, 0, 128, 64);
+    c.font = 'bold 40px sans-serif'; c.textAlign = 'center';
+    c.lineWidth = 6; c.strokeStyle = '#000'; c.strokeText(`${n}/${BAG_SIZE}`, 64, 46);
+    c.fillStyle = n >= BAG_SIZE ? '#ffd84a' : '#fff'; c.fillText(`${n}/${BAG_SIZE}`, 64, 46);
+    tex.needsUpdate = true;
+  };
+  g.userData.count(0);
+  scene.add(g);
+  return g;
+}
+const bag = { model: makeBag(), count: 0, worn: true, hand: null, fall: 0, away: 0 };
+bag.model.visible = false;
+// the shop: a counter on the lobby wall, left of the hazard door
+const STALL = V(-6, 0, cellZ(9) - 1.2);
+{ const wood = lambert(0x9a6a35);
+  mesh(unitBox, wood, V(STALL.x, 0.22, STALL.z + 0.2), V(1.4, 0.44, 0.4));
+  addBox(STALL.x - 0.7, 0, STALL.z, STALL.x + 0.7, 0.44, STALL.z + 0.4, 'root');
+  const display = makeBag();
+  display.position.set(STALL.x - 0.3, 0.64, STALL.z + 0.2);
+  display.children.at(-1).visible = false;                       // no counter on the display bag
+  const sign = canvasTex(512, 192, g => {
+    g.fillStyle = '#1b0f0a'; g.fillRect(0, 0, 512, 192);
+    g.fillStyle = '#ffd84a'; g.textAlign = 'center'; g.font = 'bold 54px sans-serif'; g.fillText('FOOD BACKPACK', 256, 70);
+    g.fillStyle = '#fff'; g.font = '40px sans-serif'; g.fillText(`${BAG_PRICE} coins · holds ${BAG_SIZE}`, 256, 140);
+  });
+  mesh(new THREE.PlaneGeometry(1.4, 0.52), new THREE.MeshBasicMaterial({ map: sign, fog: false }), V(STALL.x, 1.2, STALL.z + 0.03));
+}
+const buyBagPos = V(STALL.x + 0.35, 0.52, STALL.z + 0.22);
+const buyBagCap = mesh(ball, new THREE.MeshBasicMaterial({ color: 0x18c42c }), buyBagPos, V(0.08, 0.06, 0.08));
+let buyBagPressed = false;
+function buyBag() {
+  if (hasBag) { bagToBack(); showScreen('BACKPACK IS ON YOUR BACK'); return; }
+  if (coins < BAG_PRICE) { sound('torchOff'); showScreen(`NEED ${BAG_PRICE - coins} MORE COINS`); return; }
+  coins -= BAG_PRICE; hasBag = true; saveMe();
+  bag.worn = false; bag.fall = 0;
+  bag.model.position.set(STALL.x + 0.05, 0.64, STALL.z + 0.55);    // appears in front of the counter
+  bag.fall = 0.001;
+  sound('coin'); showScreen('BOUGHT THE BACKPACK!');
+}
+const yawOnly = () => {
+  const f = camera.getWorldDirection(V());
+  return new THREE.Quaternion().setFromAxisAngle(UP, Math.atan2(-f.x, -f.z));
+};
+// is this hand reaching back over a shoulder?
+function overShoulder(pos) {
+  const local = pos.clone().sub(getHead()).applyQuaternion(yawOnly().invert());
+  return local.z > 0.02 && local.y > -0.32 && local.y < 0.3 && local.length() < 0.6;
+}
+function bagToBack() { if (hasBag) { bag.worn = true; bag.hand = null; bag.fall = bag.away = 0; } }
+function storeFood(food) {
+  if (bag.count >= BAG_SIZE) { sound('torchOff'); showScreen('BACKPACK IS FULL'); return false; }
+  bag.count++;
+  removeFood(food);
+  sound('root', bag.model.position);
+  return true;
+}
+// called when food is let go: true if it went into the backpack
+function intoBag(food, hand) {
+  if (!hasBag) return false;
+  const reached = bag.worn ? overShoulder(hand.pos) : food.g.position.distanceTo(bag.model.position) < 0.35;
+  return reached && storeFood(food);
+}
+function updateBag(dt) {
+  const touched = hands.some(h => h.source && h.pos.distanceTo(buyBagPos) < 0.17);
+  if (touched && !buyBagPressed) { sound('button', buyBagPos); buyBag(); }
+  buyBagPressed = touched;
+  buyBagCap.scale.y = touched ? 0.025 : 0.06;
+
+  bag.model.visible = hasBag;
+  if (!hasBag) return;
+  getHead();
+  for (const hand of hands) {
+    const grip = (hand.curl[1] || 0) > 0.6;
+    if (grip && !hand.bagGrip && !bag.hand && hand.source && !pantry.some(f => f.hand === hand)) {
+      const near = bag.worn ? overShoulder(hand.pos) : hand.pos.distanceTo(bag.model.position) < 0.4;
+      if (near) {
+        bag.hand = hand; bag.worn = false; bag.fall = 0;
+        sound('root', hand.pos); buzz(0.5, 40);
+      }
+    }
+    if (!grip && bag.hand === hand) {                    // let go: onto your back, or drop it
+      bag.hand = null;
+      if (overShoulder(hand.pos)) { bagToBack(); sound('land', hand.pos, 0.4); buzz(0.7, 60); }
+      else bag.fall = 0.001;
+    }
+    hand.bagGrip = grip;
+  }
+  const g = bag.model;
+  if (bag.worn) {
+    const turn = yawOnly();
+    g.position.copy(head).add(V(0, -0.27, 0.27).applyQuaternion(turn));
+    g.quaternion.copy(turn);
+  } else if (bag.hand) {
+    g.position.copy(bag.hand.pos).add(V(0, -0.14, 0));
+    g.quaternion.copy(yawOnly());
+  } else {
+    if (bag.fall) {
+      bag.fall += GRAVITY * dt;
+      const p = g.position.toArray(); p[1] -= bag.fall * dt + 0.17;
+      if (collide(p, 0.03)) bag.fall = 0;
+      g.position.set(p[0], p[1] + 0.17, p[2]);
+    }
+    if (overBin(g.position) && bag.count > 0) {          // set on the box: it empties itself
+      const n = bag.count;
+      bag.count = 0;
+      earn(REWARD * n, REWARD * n);
+    }
+    // never lose it: left far behind or fallen out of the world, it returns to your back
+    bag.away = g.position.distanceTo(head) > 12 ? bag.away + dt : 0;
+    if (bag.away > 15 || g.position.y < -0.5) bagToBack();
+  }
+  g.userData.count(bag.count);
+}
 
 // ---------- flashlights ----------
 function makeTorch(shadows) {
@@ -1266,6 +1405,7 @@ function actMonster() {
 function startScare() {
   if (scareTime > 0) return;
   dropAll();
+  bag.count = 0;                       // the food spills when you are caught
   scare.g.visible = true;
   scareTime = SCARE; impactDone = bitten = false;
   drops.forEach(d => d.m.visible = false);
@@ -1413,7 +1553,7 @@ let canTurn = true, unstuckHeld = 0, noiseLevel = 0, stepCount = 0, stepKind = '
 const hands = [0, 1].map(i => {
   const ray = renderer.xr.getController(i), grip = renderer.xr.getControllerGrip(i);
   rig.add(ray, grip);
-  const hand = { ray, grip, source: null, touching: false, anchor: V(), normal: V(), pos: V(), prev: V(), ready: false, light: false, menuKey: false, clicked: false, curl: [0, 0], gripping: false };
+  const hand = { ray, grip, source: null, touching: false, anchor: V(), normal: V(), pos: V(), prev: V(), ready: false, light: false, menuKey: false, clicked: false, curl: [0, 0], gripping: false, bagGrip: false };
   grip.addEventListener('connected', e => { hand.source = e.data; hand.ready = false; });
   grip.addEventListener('disconnected', () => { hand.source = null; hand.touching = false; });
   return hand;
@@ -1438,7 +1578,7 @@ function placeHead(x, y, z) {
   rig.position.x += x - head.x; rig.position.y += y - head.y; rig.position.z += z - head.z;
   velocity.set(0, 0, 0); releaseAll();
 }
-function goHome() { placeHead(rand(-2, 2), 1.0, rand(7, 10)); }
+function goHome() { bagToBack(); placeHead(rand(-2, 2), 1.0, rand(7, 10)); }
 
 // keep head and chest out of the walls
 function collideBody() {
@@ -1617,7 +1757,7 @@ const MAX_PLAYERS = 6;
 const savedServer = (() => { try { return Number(localStorage.getItem('anthill-server')); } catch { return 0; } })();
 let server = [1, 2, 3].includes(savedServer) ? savedServer : 1;
 let rejoinTimer = 0;
-const roomBase = 'anthill19-' + (new URLSearchParams(location.search).get('room') || location.pathname)
+const roomBase = 'anthill20-' + (new URLSearchParams(location.search).get('room') || location.pathname)
   .toLowerCase().replace(/[^a-z0-9]/g, '').slice(-40);
 const roomName = () => `${roomBase}-s${server}`;
 const netLabel = document.getElementById('net');
@@ -1629,7 +1769,7 @@ const num = v => Number.isFinite(v) ? v : 0;
 const clean = (a, n) => Array.from({ length: n }, (_, i) => num(a?.[i]));
 const cleanState = s => ({
   h: clean(s.h, 3), q: clean(s.q, 4), l: clean(s.l, 3), r: clean(s.r, 3), lq: clean(s.lq, 4), rq: clean(s.rq, 4),
-  on: !!s.on, lv: Math.min(999, Math.max(0, num(s.lv) | 0)), fp: clean(s.fp, 3), dead: !!s.dead, c: Math.abs(num(s.c)) | 0, name: cleanName(s.name), g: clean(s.g, 4), w: Math.abs(num(s.w) | 0) % 32768, f: Math.min(5, Math.max(-1, num(s.f) | 0)), n: Math.min(1, Math.max(0, num(s.n))), steps: num(s.steps),
+  on: !!s.on, bp: Array.isArray(s.bp) ? clean(s.bp, 8) : null, lv: Math.min(999, Math.max(0, num(s.lv) | 0)), fp: clean(s.fp, 3), dead: !!s.dead, c: Math.abs(num(s.c)) | 0, name: cleanName(s.name), g: clean(s.g, 4), w: Math.abs(num(s.w) | 0) % 32768, f: Math.min(5, Math.max(-1, num(s.f) | 0)), n: Math.min(1, Math.max(0, num(s.n))), steps: num(s.steps),
   kind: Object.hasOwn(SOUNDS, s.kind) ? s.kind : 'dirt'
 });
 
@@ -1644,7 +1784,7 @@ function receivePlayer(id, raw) {
 }
 function removePlayer(id) {
   const o = others.get(id);
-  if (o) { scene.remove(o.ant.root); if (o.food) scene.remove(o.food); others.delete(id); }
+  if (o) { scene.remove(o.ant.root); if (o.food) scene.remove(o.food); if (o.bag) scene.remove(o.bag); others.delete(id); }
 }
 const handQuat = hand => hand.ray.getWorldQuaternion(new THREE.Quaternion());
 function myState() {
@@ -1654,7 +1794,7 @@ function myState() {
     h: getHead().toArray(), q: q.toArray(),
     l: myAnt.hands[0].position.toArray(), r: myAnt.hands[1].position.toArray(),
     lq: handQuat(l).toArray(), rq: handQuat(r).toArray(),
-    on: myTorch.on, lv: levelInfo(xp).level, f: held()?.kind ?? -1, fp: held()?.g.position.toArray(), dead: scareTime > 0, c: myColor, name: myName, w: myWear,
+    on: myTorch.on, bp: hasBag ? [...bag.model.position.toArray(), ...bag.model.quaternion.toArray(), bag.count] : null, lv: levelInfo(xp).level, f: held()?.kind ?? -1, fp: held()?.g.position.toArray(), dead: scareTime > 0, c: myColor, name: myName, w: myWear,
     g: [...l.curl, ...r.curl], n: noiseLevel, steps: stepCount, kind: stepKind
   };
 }
@@ -2091,6 +2231,16 @@ function updateAnts(dt) {
       o.carry = o.s.f;
     }
     o.food?.position.set(...o.s.fp);
+    const bp = o.s.bp;
+    if (bp && !o.bag) o.bag = makeBag();
+    if (o.bag) {
+      o.bag.visible = !!bp && !o.s.dead;
+      if (bp) {
+        o.bag.position.set(bp[0], bp[1], bp[2]);
+        o.bag.quaternion.set(bp[3], bp[4], bp[5], bp[6]);
+        o.bag.userData.count(Math.min(BAG_SIZE, Math.max(0, bp[7] | 0)));
+      }
+    }
     if (o.s.on && !o.s.dead) lit.push(v);
   });
   lit.sort((a, b) => a.h.distanceTo(head) - b.h.distanceTo(head));
@@ -2126,6 +2276,7 @@ renderer.setAnimationLoop(() => {
     updateMenu();
     updateShop();
     updatePit(dt);
+    updateBag(dt);
     updateFood(dt);
     updateMusic(!isDanger(head.x, head.z) && !inField(head.x));
     updateChase(dt, time);
