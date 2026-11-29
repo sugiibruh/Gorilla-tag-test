@@ -18,7 +18,7 @@
 </head>
 <body>
 <div id="info">
-  <b>Ant Hill · version 20</b> · Press Enter VR. Push off floors and walls with your hands.<br>
+  <b>Ant Hill · version 21</b> · Press Enter VR. Push off floors and walls with your hands.<br>
   Trigger and grip: close hand · A or X: flashlight · Y or ☰: menu · Right stick: turn · Hold B: unstuck (lobby only)<br>
   <span id="net">Connecting…</span>
 </div>
@@ -917,7 +917,7 @@ function showScreen(note = 'PUT FOOD IN THE BOX') {
   g.textAlign = 'center'; g.fillStyle = '#7dffa8';
   g.font = 'bold 34px monospace'; g.fillText(myName, 256, 45);
   g.font = 'bold 48px monospace'; g.fillStyle = '#ffd84a'; g.fillText('COINS ' + coins, 256, 108);
-  g.fillStyle = '#6fd8ff'; g.fillText('XP ' + xp, 256, 166);
+  g.fillStyle = '#6fd8ff'; g.fillText('XP ' + have, 256, 166);   // starts again at 0 each level
   g.fillStyle = '#fff'; g.fillText('LEVEL ' + level, 256, 228);
   g.fillStyle = '#333'; g.fillRect(56, 250, 400, 28);
   g.fillStyle = '#7dffa8'; g.fillRect(56, 250, 400 * have / need, 28);
